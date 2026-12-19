@@ -12,6 +12,11 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      # Optional code signing: set both repository secrets to sign the release with a PFX
+      # (self-signed / organisation certificate). Without them the build stays unsigned.
+      SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+      SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +28,22 @@ jobs:
 
       - name: Build release
         run: cargo build --release --locked
+
+      - name: Sign NetSafe.exe (optional)
+        if: env.SIGN_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found on the runner' }
+          & $signtool.FullName sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 target\release\NetSafe.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $s = Get-AuthenticodeSignature target\release\NetSafe.exe
+          Write-Host ("signature: " + $s.Status + " | " + $s.SignerCertificate.Subject)
+          if ($s.Status -ne 'Valid') { throw ("signature is not valid: " + $s.Status) }
 
       - name: Checksums
         shell: pwsh

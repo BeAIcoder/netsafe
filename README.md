@@ -99,7 +99,7 @@ NetSafe.exe --lang zh|en ...
 
 ## 已知限制
 
-- **未做代码签名**：首次在其他电脑运行会出现 SmartScreen 提示（“更多信息 → 仍要运行”）。
+- **GitHub Release 的 EXE 未做“受信任的”代码签名**：仓库没有公网 CA 证书，Release 里的 `NetSafe.exe` 是未签名构建，首次在其他电脑运行会出现 SmartScreen 提示（“更多信息 → 仍要运行”）。本机上的 `dist\NetSafe.exe` 是自签名版本（仅在本机/手动信任该证书的电脑上验证为 Valid，见“代码签名”）。
 - **报告含敏感信息**：主机名、账户名、路径、IP；外发前请脱敏。
 - **系统范围**：按 API 兼容 Windows 10 1809+ / Windows 11；在 Windows 11 IoT Enterprise LTSC 2024（25H2，build 26200）上实测，未在真实 Windows 10 硬件上完整回归。Windows Server 不按客户端生命周期表判定。
 - **需要管理员权限**：非提权时部分检查会返回“跳过/无法读取”，修复与回滚需要提权（清单已自动请求）。
@@ -110,6 +110,68 @@ NetSafe.exe --lang zh|en ...
 - **“推荐”组中的 `firewall_scope`** 会把共享/发现/投屏/开发工具等入站规则从“公用”配置文件移除（保留专用/域网络），`updates_install` 会实际安装更新——执行前可先用演练确认；远控软件规则、SMB、密码策略等影响共享或登录的项目都在“需确认”组。
 - **不替代 EDR**：针对“无文件”、内核级或供应链攻击的检测能力有限。
 - **报告体量**：体检时读取事件日志、签名验证、扫描浏览器扩展与共享目录，通常数秒到十几秒（取决于共享目录大小与主机上已安装的软件数量）。
+
+---
+
+## 代码签名
+
+本项目支持 Authenticode 签名（SHA-256 + RFC 3161 时间戳）与本地验签，代码在 `scripts/sign.ps1`，公钥证书在 `codesign/NetSafe-codesign.cer`。
+
+### 已做的本机自签名
+
+- 证书：`CN=NetSafe Self-Signed Code Signing, O=NetSafe`，RSA 3072 / SHA-256 / Code Signing EKU，有效期 3 年，私钥不可导出（NonExportable，只在本机 `Cert:\CurrentUser\My` 中，不进仓库）。
+- 指纹：`F55C1D863D9345141BCC3CD0332F97AC3C7A1535`。
+- 本机信任：已把公钥证书导入 `Cert:\LocalMachine\Root` 与 `Cert:\LocalMachine\TrustedPublisher`。
+- `dist\NetSafe.exe` 已签名（`Get-AuthenticodeSignature` → `Valid`，含 DigiCert 时间戳），源码未改动，只是附加签名块（体积 +7,632 字节）。
+
+**自签名的适用范围**：只在“已把 `NetSafe-codesign.cer` 导入受信任根”的电脑上验证为有效（例如本机、你管理的电脑）。其他人的电脑上仍是“未知发布者”，SmartScreen 也不会因为自签名而放行。
+
+在其他电脑上信任这个自签名证书（管理员 PowerShell）：
+
+```powershell
+Import-Certificate -FilePath codesign\NetSafe-codesign.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath codesign\NetSafe-codesign.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+# 验证
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -VerifyOnly
+```
+
+### 本地签名 / 验签脚本
+
+```powershell
+# 验签（默认 dist\NetSafe.exe）
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -VerifyOnly
+
+# 用本机已信任的自签名证书重新签名（证书不存在时会新建并导出到 codesign\、导入本机信任存储，需管理员）
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -SelfSigned
+
+# 用 PFX（例如以后购买的 OV/EV 证书导出的 .pfx）：签名后自动把临时导入的证书从存储中移除
+$env:NETSAFE_SIGN_PFX_PASSWORD = '...'   # 或不设，改用 -PfxPassword 参数
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -PfxPath D:\cert\codesign.pfx
+
+# 用 Store 里已有的代码签名证书（多张时用 -Thumbprint 指定）
+powershell -ExecutionPolicy Bypass -File scripts\sign.ps1 -Thumbprint <SHA1指纹>
+```
+
+脚本只对 `-Path`（默认 `dist\NetSafe.exe`）签名，使用 SHA-256 摘要、默认时间戳 `http://timestamp.digicert.com`（`-NoTimestamp` 可关），签名后自动回读校验，只有状态为 `Valid` 才以退出码 0 结束。注意：重复签名会替换旧签名（文件大小不变，SHA-256 会变化），验签、发布或分发前请记录/公布当前哈希。
+
+### CI 可选签名（release.yml）
+
+`.github/workflows/release.yml` 里的签名步骤默认跳过；在仓库 Secrets 里同时配置以下两项后自动启用（`signtool` 用 GitHub Windows runner 自带的 Windows SDK，PFX 用后即删）：
+
+- `SIGN_PFX_BASE64`：PFX 文件的 Base64（`[Convert]::ToBase64String([IO.File]::ReadAllBytes('codesign.pfx'))`）
+- `SIGN_PFX_PASSWORD`：PFX 密码
+
+未配置时 Release 资产保持未签名，哈希见 Release 里的 `NetSafe.exe.sha256`。
+
+### 要让“其他电脑”也信任，需要公网 CA 证书
+
+签名要取得其他电脑的 SmartScreen/发布者信任，需要从受信任的 CA 购买代码签名证书，且证书与身份绑定，无法由本仓库代购：
+
+- **OV / EV 代码签名证书**：向 Certum、Sectigo、DigiCert、GlobalSign、SSL.com 等 CA 申请（个人可申请 Certum 等，通常需要身份验证；EV 需硬件令牌/云 HSM，SmartScreen 信誉建立更快）。拿到 PFX 后直接 `scripts\sign.ps1 -PfxPath ...`，或配置上面的 Secrets 让 Release 自动签名。
+- **Azure Trusted Signing**：微软托管签名服务（订阅 + 身份验证），在 `release.yml` 里加 `azure/trusted-signing-action` 步骤，无需自备硬件令牌。
+- 无论哪种，私钥/令牌都在你手里；请勿把 PFX 或密码提交到仓库，只放入 Secrets / 本机安全位置。
+
+即使签名受信任，SmartScreen 对新发布者的信誉仍需要累积下载量，初期可能仍提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可；证书过期后，带 RFC 3161 时间戳的旧签名仍按签名时间有效。
 
 ---
 
@@ -144,7 +206,9 @@ src/
   catalog/                     内置数据：系统生命周期、审计推荐表、防火墙规则分类、远控软件、
                                敏感文件名、陈旧软件目录、可疑命令行特征
   ui/app.rs                    egui 图形界面（体检/修复/回滚 + 实时日志 + 进度条）
-.github/workflows/             ci.yml（构建与测试）、release.yml（打 tag 自动发布 EXE）
+.github/workflows/             ci.yml（构建与测试）、release.yml（打 tag 自动发布 EXE，可选 PFX 签名）
+codesign/NetSafe-codesign.cer  自签名代码签名证书的公钥部分（可公开；私钥在本机存储中不进仓库）
+scripts/sign.ps1               本地签名/验签脚本（SHA-256 + RFC 3161 时间戳；-SelfSigned / -PfxPath / -VerifyOnly）
 ```
 
 ---
