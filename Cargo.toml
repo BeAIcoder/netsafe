@@ -1,0 +1,88 @@
+[package]
+name = "netsafe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "NetSafe - Windows 10/11 network security check and hardening tool (single file, offline, reversible)"
+license = "MIT"
+readme = "README.md"
+publish = false
+build = "build.rs"
+default-run = "NetSafe"
+
+[[bin]]
+name = "NetSafe"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["registry", "fmt"] }
+winreg = "0.55"
+
+# Keep windows pinned to the range wmi 0.18 requires (>=0.59, <0.63) so both share one copy of the bindings.
+wmi = "=0.18.4"
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_EventLog",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_UpdateAgent",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+egui = { version = "0.31", optional = true }
+eframe = { version = "0.31", optional = true, default-features = false, features = [
+    "glow",
+    "default_fonts",
+] }
+
+[build-dependencies]
+embed-manifest = "1.5"
+
+[features]
+default = ["gui"]
+gui = ["dep:egui", "dep:eframe"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+# The Windows API bindings and the GUI are slow to optimise; keep debug builds usable.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

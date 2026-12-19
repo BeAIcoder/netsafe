@@ -1,0 +1,33 @@
+//! One module per domain. Every module adds its checks to the fixed list in `all()`;
+//! the order of the list is the order the progress bar walks through the domains.
+pub mod accounts;
+pub mod audit;
+pub mod defender;
+pub mod events;
+pub mod firewall;
+pub mod patches;
+pub mod persistence;
+pub mod processes;
+pub mod remote;
+pub mod smb;
+pub mod software;
+pub mod system_security;
+
+use crate::engine::CheckDef;
+
+pub fn all() -> Vec<CheckDef> {
+    let mut v = Vec::new();
+    defender::register(&mut v);
+    patches::register(&mut v);
+    firewall::register(&mut v);
+    smb::register(&mut v);
+    remote::register(&mut v);
+    accounts::register(&mut v);
+    persistence::register(&mut v);
+    processes::register(&mut v);
+    events::register(&mut v);
+    audit::register(&mut v);
+    system_security::register(&mut v);
+    software::register(&mut v);
+    v
+}

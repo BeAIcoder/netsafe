@@ -1,0 +1,12 @@
+/target
+/dist
+/*.exe
+*.pdb
+/reports
+/.idea
+/.vs
+*.log
+Cargo.lock.bak
+_smoke/
+
+.mimosa/

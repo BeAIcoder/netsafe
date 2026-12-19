@@ -1,0 +1,154 @@
+# NetSafe
+
+**Windows 10 / 11 网络安全体检与加固工具** — 用 Rust 编写的单文件 EXE：离线运行、图形界面 + 命令行、输出 HTML 图形化报告，所有修复可回滚。
+
+> NetSafe 做的是只读检查和“先记账、再修改、改完复验”的可回滚加固，不能替代 EDR / 杀毒软件；体检结果中的“无签名”“权限较大”等提示需要人来认领。
+
+---
+
+## 功能概览
+
+### 体检：12 个域、64 项检查
+
+| 域 | 检查内容 |
+|---|---|
+| 杀毒与防护 | Windows Defender 实时防护 / 行为监控 / IOAV、防篡改、病毒库时效、禁用 Defender 的策略与排除项、服务与驱动启动类型、威胁历史、SmartScreen 与下载来源标记、第三方杀软注册 |
+| 系统补丁与更新 | 系统版本支持周期（Windows 10/11 生命周期表）、更新暂停/禁用策略、最近一次成功安装更新、待重启、联机搜索缺失更新（Windows Update Agent） |
+| 防火墙 | 三个配置文件状态与默认入站、对公用网络生效的入站放行规则（远控软件 / 共享发现 / 投屏 / 开发工具 / 用户可写目录程序 / 全端口规则）、拦截日志 |
+| SMB 与局域网共享 | SMBv1、SMB 签名与来宾登录、空会话限制、匿名访问与 NTLM 设置；每个共享的共享权限 + NTFS ACL + 共享内敏感文件（`.env`、私钥、证书、`id_rsa`…） |
+| 远程访问 | RDP（开关 / NLA / 安全层）、远程协助、WinRM、SSH/VNC 服务、第三方远控软件（ToDesk、向日葵/AweSun、TeamViewer、AnyDesk、RustDesk、WorkBuddy Remote 等） |
+| 账户与安全策略 | Guest / 系统默认账户、启用的本地账户与 UF_PASSWD_NOTREQD、管理员组成员、密码与锁定策略、UAC、AutoRun、自动锁屏、自动登录明文密码 |
+| 自启动与驻留排查 | Run/RunOnce、启动文件夹快捷方式、Winlogon、IFEO 调试器劫持、服务（路径/签名/高风险服务/未加引号路径）、计划任务（可疑命令行 / 用户可写目录 / 隐藏任务）、WMI 永久事件订阅、AppInit/AppCert/BootExecute/Winsock LSP/PortProxy/Netsh 助手/打印监视器/Active Setup/组策略脚本 |
+| 进程与网络连接 | 运行中进程签名与来源、可疑命令行、监听端口及属主、对外连接、hosts / DNS / 代理 / LLMNR / NetBIOS |
+| 安全事件 | 登录失败与外部 IP 爆破、远程登录成功（公网 IP）、账户/组/审计策略变更、新服务安装、日志清空（回看天数可调，默认 14 天） |
+| 审计与日志 | 60 个高级审计子类别对照推荐表、安全/系统/PowerShell 日志容量、脚本块日志与 4688 命令行、安全日志回溯范围 |
+| 系统安全特性 | Secure Boot、BitLocker、TPM、VBS / 内存完整性 (HVCI) / Credential Guard、LSA 保护、测试签名模式、激活状态、遗留组件（PowerShell 2.0 / Telnet） |
+| 应用软件与浏览器 | 已装软件对照陈旧/停服目录（7-Zip、WinRAR、VMware、VirtualBox、.NET、Python、Node.js、Git、OpenSSH、PuTTY、EasyConnect 等）、浏览器版本、Chromium/Firefox 扩展权限（debugger / nativeMessaging / 全站 + 敏感权限；银行 UKey 扩展单独识别）、系统 PATH 可写目录、.NET Framework 版本 |
+
+### 修复：30 个可回滚动作
+
+- **推荐（默认勾选，20 项）**：恢复 Defender 实时防护与病毒库、PUA 拦截、恢复 SmartScreen、按推荐表设置审计策略、PowerShell 脚本块日志与 4688 命令行、扩大事件日志容量、解除更新暂停并（可选）安装缺失更新、启用防火墙并设为默认阻止入站、开启防火墙拦截日志、把共享/发现/投屏/开发工具规则移出“公用”网络、关闭 RDP / 远程协助 / WinRM、禁用 AutoRun、自动锁屏、恢复 UAC 安全桌面提示、停用高风险服务（远程注册表 / 路由与远程访问 / LPD / Telnet / FTP）、禁用 LLMNR 与 NetBIOS。
+- **需确认（默认不勾选，10 项）**：开启内存完整性 (HVCI，需重启)、禁用远控软件入站规则、强制 SMB 签名、禁用来宾/匿名访问并收紧 NTLM、移除 SMBv1（需重启）、把共享目录内的敏感文件收紧为仅 SYSTEM + 管理员可读、应用推荐密码与锁定策略（最短 12 位 / 复杂度 / 历史 10 / 锁定 10 次 15 分钟 / 90 天过期）、对内置 Administrator 启用 UAC 提示、关闭自动登录并删除注册表明文密码、禁用打印后台处理程序。
+
+### 进度、日志与报告
+
+- 图形界面与命令行都实时显示**进度条、已完成/总检查数、当前正在处理的检查项**和滚动处理日志。
+- 每次体检生成 `文档\NetSafe\reports\<运行号>\`：
+
+  | 文件 | 内容 |
+  |---|---|
+  | `report.html` | 自包含图形化报告（内联 CSS/SVG/JS，无外部请求）：评分环、严重度汇总、12 域卡片、可筛选/搜索/展开的证据与建议、可修复项汇总 |
+  | `report.json` | 完整结构化数据 |
+  | `action.log` | 面向使用者的处理过程：每项结论、每个修复动作与结果 |
+  | `debug.log` | 详细调试：API 调用、原始值、耗时、错误堆栈 |
+
+- 修复运行生成 `fix_report.json` 与同目录日志；回滚记录位于 `%ProgramData%\NetSafe\undo\<修复运行号>\journal.jsonl`。
+
+---
+
+## 使用
+
+双击 `NetSafe.exe` 以管理员身份启动（清单声明了 `requireAdministrator`），界面分三页：
+
+- **体检**：选择快速模式 / 深度扫描 / 事件回看天数 → 开始体检 → 查看得分、发现列表（按严重度筛选、搜索、展开证据与建议）→ 打开 HTML 报告。
+- **修复**：勾选要执行的项 → “演练”查看每处将修改什么（不动系统）→ “执行所选修复…” 经确认后逐项执行并复验；结果里给出回滚编号。
+- **回滚**：列出每次修复运行（可回滚 / 已回滚），一键按逆序还原。
+
+### 命令行
+
+```text
+NetSafe.exe scan  [--fast] [--deep] [--days 14] [--json] [--out DIR] [--quiet] [--verbose] [--fail-on-risk]
+NetSafe.exe fix   [--dry-run] [--group recommended|confirm|all] [--only id1,id2] [--report report.json] [--yes]
+NetSafe.exe undo  [--list] [--last | --id RUN_ID] [--yes]
+NetSafe.exe report --json report.json [--out DIR]
+NetSafe.exe --lang zh|en ...
+```
+
+示例：
+
+```powershell
+# 快速体检（跳过联机更新搜索等耗时项），控制台逐项输出进度与结论
+.\NetSafe.exe scan --fast
+
+# 根据最新体检报告演练“推荐”组修复
+.\NetSafe.exe fix --dry-run
+
+# 只执行某几项并跳过交互确认
+.\NetSafe.exe fix --only name_resolution_harden,ps_logging --yes
+
+# 列出可回滚的修复运行 / 撤销最近一次
+.\NetSafe.exe undo --list
+.\NetSafe.exe undo --last --yes
+```
+
+> 本 EXE 为窗口子系统程序：在交互式 cmd/PowerShell 提示符下直接运行时，提示符可能先于程序返回；脚本中请用 `Start-Process -Wait` 或管道（如 `.\NetSafe.exe scan | Out-Host`），Git Bash / 批处理会正常等待。可用 `--lang en` 切换英文。
+
+---
+
+## 安全模型（修复为什么可以放心）
+
+1. **先演练**：`--dry-run` 或界面“演练”只列出“将要把哪个值从什么改成什么”，不改动系统。
+2. **先记账、再修改**：每个修改动作在动手前先把原状态追加写入 `journal.jsonl`（`flush` 落盘）：注册表原值（含类型与原始字节）、服务启动类型、防火墙规则的启用/配置文件/远程地址、文件 ACL 原 SDDL、审计子类别原模式、事件日志原容量、安全策略备份文件、账户标志位、Windows 功能名。
+3. **改完立即回读复验**：每一步都会重新读取被修改的对象并与期望值比对，不一致即判“失败”并汇报。
+4. **幂等**：重复执行同一修复时，已经符合期望的项报告“无需处理”。
+5. **回滚逆序还原**：`undo` 按写入的逆序重放 journal；全部成功才把 journal 重命名并写 `undone.txt`，有失败则保留 journal 供重试。
+6. **秘密不落账**：删除自动登录明文密码（`DefaultPassword`）时不会把密码写进回滚记录（只记一条说明）。
+7. **不改变非目标项**：同名但不同配置文件的防火墙规则（Windows 自带规则常见成对出现）通过 COM 对象身份 + 新状态精确匹配，不会误改“双胞胎”规则。
+
+---
+
+## 已知限制
+
+- **未做代码签名**：首次在其他电脑运行会出现 SmartScreen 提示（“更多信息 → 仍要运行”）。
+- **报告含敏感信息**：主机名、账户名、路径、IP；外发前请脱敏。
+- **系统范围**：按 API 兼容 Windows 10 1809+ / Windows 11；在 Windows 11 IoT Enterprise LTSC 2024（25H2，build 26200）上实测，未在真实 Windows 10 硬件上完整回归。Windows Server 不按客户端生命周期表判定。
+- **需要管理员权限**：非提权时部分检查会返回“跳过/无法读取”，修复与回滚需要提权（清单已自动请求）。
+- **离线为主**：仅“联机检查缺失更新”（Windows Update Agent 搜索，`--fast` 可跳过）、Defender 病毒库更新与缺失更新安装需要网络；签名验证使用本地缓存与系统目录，不访问网络。
+- **更新安装耗时**：`updates_install` 会下载并逐个安装缺失更新（不强制重启），可能持续数十分钟且期间无法取消；也可改用 Windows 设置中的更新。
+- **防篡改 / 固件 / BitLocker 等**：Secure Boot、篡改防护、BitLocker、BitLocker 恢复密钥、路由器端口转发等只给出手动步骤，不自动完成。Defender 开启篡改防护时系统会拒绝修改其服务/驱动启动类型，对应修复会以“失败”报告并说明原因。
+- **启发式判断**：无签名不等于恶意；浏览器扩展权限、计划任务/自启动“位于用户可写目录”、远控软件等条目是风险提示，需要你确认是否自己安装/编写。软件版本目录（`src/catalog/software.rs`）随时间会过时。
+- **“推荐”组中的 `firewall_scope`** 会把共享/发现/投屏/开发工具等入站规则从“公用”配置文件移除（保留专用/域网络），`updates_install` 会实际安装更新——执行前可先用演练确认；远控软件规则、SMB、密码策略等影响共享或登录的项目都在“需确认”组。
+- **不替代 EDR**：针对“无文件”、内核级或供应链攻击的检测能力有限。
+- **报告体量**：体检时读取事件日志、签名验证、扫描浏览器扩展与共享目录，通常数秒到十几秒（取决于共享目录大小与主机上已安装的软件数量）。
+
+---
+
+## 构建
+
+需要 Rust 1.85+（stable）。在 Windows 上使用 MSVC 或 GNU 工具链均可（本仓库在 `x86_64-pc-windows-gnu` 下开发与实测）。
+
+```powershell
+cargo build --release            # 产物：target\release\NetSafe.exe（含图形界面）
+cargo test --no-default-features # 单元测试（需要普通用户/管理员会话，不含 GUI 依赖，秒级）
+cargo check --no-default-features # 仅核心 + CLI（不编译 eframe）
+```
+
+- GUI 特性为默认：`eframe`/`egui`（glow）。`--no-default-features` 得到纯 CLI 构建。
+- 提权清单由 `build.rs` 通过 `embed-manifest` 纯 Rust 内嵌（不依赖 rc.exe / windres）。
+- Release 配置：`opt-level="s"`、`thin` LTO、`strip=true`，单文件约 6 MB，静态链接 CRT，无需 .NET / PowerShell / 浏览器。
+
+### 目录结构
+
+```text
+src/
+  main.rs  cli.rs              入口、clap 子命令、进度事件驱动的控制台/后台线程
+  model.rs  i18n.rs            数据模型（Finding / CheckResult / ScanReport）、中英文案
+  engine.rs                    检查清单（固定权重）→ 多线程调度 → 进度 + 事件通道
+  paths.rs  logging.rs         报告/回滚路径；action.log + debug.log + 内存缓冲
+  sys/                         Windows 访问层：reg、wmi、sysinfo、scm、netapi、security(ACL/SDDL)、
+                               fw(防火墙 COM)、ports、process(签名 + 目录签名)、audit、evtlog、
+                               cmds(白名单工具)、wua(Windows Update Agent)、schtasks、cmdline、com
+  checks/                      12 个检测域模块（64 项检查）
+  fix/                         修复引擎：ctx（记账/计划/复验辅助）、steps（30 个修复）、mod（调度）
+  report/                      html.rs（自包含报告）、json
+  catalog/                     内置数据：系统生命周期、审计推荐表、防火墙规则分类、远控软件、
+                               敏感文件名、陈旧软件目录、可疑命令行特征
+  ui/app.rs                    egui 图形界面（体检/修复/回滚 + 实时日志 + 进度条）
+.github/workflows/             ci.yml（构建与测试）、release.yml（打 tag 自动发布 EXE）
+```
+
+---
+
+## 许可证
+
+[MIT](LICENSE)

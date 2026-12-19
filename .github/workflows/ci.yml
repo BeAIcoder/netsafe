@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check (core + CLI, without GUI)
+        run: cargo check --no-default-features --locked
+
+      - name: Unit tests (core)
+        run: cargo test --no-default-features --locked
+
+      - name: Build release (GUI + CLI)
+        run: cargo build --release --locked
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetSafe-windows-x64
+          path: target/release/NetSafe.exe
+          if-no-files-found: error
