@@ -389,6 +389,23 @@ fn discovery_services_off(c: &mut FixCtx) -> Result<()> {
     Ok(())
 }
 
+/// Disables firewall Block rules that target Windows Defender / EDR processes (EDRSilencer /
+/// BlockEDRTraffic style). The rules are only disabled (not deleted) so undo can re-enable them.
+fn disable_edr_block_rules(c: &mut FixCtx) -> Result<()> {
+    let cands = {
+        let fw = c.fw()?;
+        crate::checks::defender::edr_block_candidates(fw)
+    };
+    if cands.is_empty() {
+        c.log("no firewall rule blocks security software processes".to_string());
+        return Ok(());
+    }
+    for (r, obj) in &cands {
+        c.fw_rule_obj(r, obj, Some(false), None, None)?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Accounts, logon, screen
 // ---------------------------------------------------------------------------------------------
@@ -628,6 +645,29 @@ fn hvci_on(c: &mut FixCtx) -> Result<()> {
     Ok(())
 }
 
+fn wdigest_off(c: &mut FixCtx) -> Result<()> {
+    // HardeningKitty / Microsoft baseline: never cache plain-text credentials in WDigest.
+    // Absent or 0 means disabled (Windows default); only an explicit non-zero value needs a change.
+    let path = r"SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest";
+    if reg::get_u32_opt(Root::Lm, path, "UseLogonCredential").map(|v| v != 0).unwrap_or(false) {
+        c.set_u32(Root::Lm, path, "UseLogonCredential", 0)?;
+    }
+    Ok(())
+}
+
+fn lsa_ppl_on(c: &mut FixCtx) -> Result<()> {
+    // LSA protection (RunAsPPL): 1 = enabled, 2 = enabled with UEFI lock. Needs a reboot.
+    if reg::get_u32_opt(Root::Lm, LSA, "RunAsPPL").map(|v| v >= 1).unwrap_or(false) {
+        return Ok(());
+    }
+    let did = c.set_u32(Root::Lm, LSA, "RunAsPPL", 1)?;
+    if did {
+        c.reboot = true;
+        c.log("LSA protection (RunAsPPL = 1) takes effect after a reboot".to_string());
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Registry table
 // ---------------------------------------------------------------------------------------------
@@ -653,11 +693,14 @@ pub const FIXES: &[FixDef] = &[
     FixDef { id: "uac_prompt", group: Group::Recommended, title: || t!("恢复 UAC：安全桌面确认提示", "Restore UAC consent on the secure desktop"), run: uac_prompt },
     FixDef { id: "risky_services_off", group: Group::Recommended, title: || t!("停用高风险服务（远程注册表 / 路由与远程访问 / LPD / Telnet / FTP）", "Disable risky services (RemoteRegistry, RemoteAccess, LPD, Telnet, FTP)"), run: risky_services_off },
     FixDef { id: "name_resolution_harden", group: Group::Recommended, title: || t!("禁用 LLMNR 多播与 NetBIOS over TCP/IP", "Disable LLMNR multicast and NetBIOS over TCP/IP"), run: name_resolution_harden },
+    FixDef { id: "wdigest_off", group: Group::Recommended, title: || t!("禁用 WDigest 明文凭据缓存（UseLogonCredential = 0）", "Disable WDigest plain-text credential caching (UseLogonCredential = 0)"), run: wdigest_off },
     FixDef { id: "hvci_on", group: Group::Confirm, title: || t!("开启内存完整性 (HVCI)，需重启", "Turn on memory integrity (HVCI), needs a reboot"), run: hvci_on },
+    FixDef { id: "lsa_ppl_on", group: Group::Confirm, title: || t!("开启 LSA 保护 (RunAsPPL = 1)，需重启", "Turn on LSA protection (RunAsPPL = 1), needs a reboot"), run: lsa_ppl_on },
     FixDef { id: "firewall_remote_tools", group: Group::Confirm, title: || t!("禁用远控软件的入站放行规则（会影响 ToDesk/向日葵等被外部连入）", "Disable inbound allow rules of remote-control software (affects ToDesk/Sunlogin being reached from outside)"), run: firewall_remote_tools },
     FixDef { id: "block_highrisk_ports_public", group: Group::Confirm, title: || t!("在“公用”网络阻止高危端口入站（含 445/139/135/3389 等；可能影响公用网络下的局域网共享）", "Block high-risk inbound ports on Public networks (445/139/135/3389 ...; may affect LAN sharing on public networks)"), run: block_highrisk_ports_public },
     FixDef { id: "block_highrisk_ports_all", group: Group::Confirm, title: || t!("在全部网络（域/专用/公用）阻止高危端口入站（影响局域网共享、打印、远程管理）", "Block high-risk inbound ports on all profiles (affects LAN sharing, printing, remote administration)"), run: block_highrisk_ports_all },
     FixDef { id: "discovery_services_off", group: Group::Confirm, title: || t!("停止并禁用发现协议服务（SSDP/UPnP/WS-Discovery）并关闭 mDNS", "Stop and disable discovery services (SSDP/UPnP/WS-Discovery) and turn off mDNS"), run: discovery_services_off },
+    FixDef { id: "disable_edr_block_rules", group: Group::Confirm, title: || t!("禁用阻止安全软件（Defender/EDR）进程的防火墙规则（疑似 EDR 屏蔽；企业受管策略请勿执行）", "Disable firewall rules that block security software (Defender/EDR) processes (possible EDR silencing; do not use under managed EDR policy)"), run: disable_edr_block_rules },
     FixDef { id: "smb_signing", group: Group::Confirm, title: || t!("强制 SMB 签名并拒绝不安全的来宾登录", "Require SMB signing and refuse insecure guest logons"), run: smb_signing },
     FixDef { id: "smb_no_guest", group: Group::Confirm, title: || t!("禁用来宾/匿名访问并收紧 NTLM（会影响局域网共享访问方式）", "Disable guest/anonymous access and tighten NTLM (affects LAN share access)"), run: smb_no_guest },
     FixDef { id: "smb1_remove", group: Group::Confirm, title: || t!("移除 SMBv1 协议（需重启）", "Remove SMBv1 (needs a reboot)"), run: smb1_remove },

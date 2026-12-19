@@ -228,6 +228,13 @@ impl Fw {
             .map_err(|e| anyhow!("DefaultInboundAction: {e}"))
     }
 
+    /// `true` = block outbound by default, `false` = allow outbound unless a rule blocks.
+    pub fn default_outbound_blocked(&self, p: i32) -> Result<bool> {
+        unsafe { self.policy.get_DefaultOutboundAction(profile(p)) }
+            .map(|a| a == NET_FW_ACTION_BLOCK)
+            .map_err(|e| anyhow!("DefaultOutboundAction: {e}"))
+    }
+
     pub fn is_rule_group_enabled(&self, group: &str) -> Result<bool> {
         unsafe { self.policy.IsRuleGroupEnabled(NET_FW_PROFILE2_ALL.0, &BSTR::from(group)) }
             .map(|b| b.as_bool())

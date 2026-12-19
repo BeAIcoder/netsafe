@@ -14,12 +14,14 @@ const CONTROL: &str = r"SYSTEM\CurrentControlSet\Control";
 const LSA: &str = r"SYSTEM\CurrentControlSet\Control\Lsa";
 const DEVGUARD: &str = r"SYSTEM\CurrentControlSet\Control\DeviceGuard";
 const START_OPTIONS: &str = r"SYSTEM\CurrentControlSet\Control\SystemStartOptions";
+const WDIGEST: &str = r"SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest";
 
 pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "secure_boot", Domain::SystemSecurity, 1, false, || t!("Secure Boot 与固件模式", "Secure Boot & firmware mode"), secure_boot);
     add(v, "bitlocker", Domain::SystemSecurity, 2, false, || t!("BitLocker 系统盘加密", "BitLocker system drive encryption"), bitlocker);
     add(v, "tpm", Domain::SystemSecurity, 1, false, || t!("TPM 可信平台模块", "TPM"), tpm);
     add(v, "vbs_hvci", Domain::SystemSecurity, 1, false, || t!("VBS / 内存完整性 / LSA 保护", "VBS, memory integrity, LSA protection"), vbs_hvci);
+    add(v, "credential_caching", Domain::SystemSecurity, 1, false, || t!("WDigest 明文凭据缓存", "WDigest plain-text credential caching"), credential_caching);
     add(v, "test_mode", Domain::SystemSecurity, 1, false, || t!("测试签名模式与启动选项", "Test signing mode and boot options"), test_mode);
     add(v, "activation", Domain::SystemSecurity, 3, false, || t!("Windows 激活状态", "Windows activation status"), activation);
     add(v, "legacy_features", Domain::SystemSecurity, 2, false, || t!("遗留组件（PowerShell 2.0 / Telnet）", "Legacy components (PowerShell 2.0 / Telnet)"), legacy_features);
@@ -200,7 +202,8 @@ fn vbs_hvci(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             let mut f = ctx.finding(Severity::Low, t!("LSA 未启用 PPL 保护（RunAsPPL）", "LSA protection (RunAsPPL) is off"));
             f.detail = t!("LSA 保护让 lsass.exe 以受保护进程运行，阻止 Mimikatz 这类工具读取内存中的账户哈希和明文口令。", "LSA protection runs lsass.exe as a protected process, stopping tools like Mimikatz from reading password hashes and secrets from its memory.");
             f.evidence = vec![format!("Lsa\\RunAsPPL = {lsa_ppl:?}")];
-            f.manual = vec![t!("在注册表 HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa 中把 RunAsPPL 设为 1（启用 UEFI 锁定时为 2，需要 Secure Boot），然后重启。", "Set HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\RunAsPPL to 1 (2 for UEFI lock, needs Secure Boot) and reboot.")];
+            f.manual = vec![t!("在注册表 HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa 中把 RunAsPPL 设为 1（启用 UEFI 锁定时为 2，需要 Secure Boot），然后重启；也可直接执行本项修复。", "Set HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\RunAsPPL to 1 (2 for UEFI lock, needs Secure Boot) and reboot; or apply the available fix.")];
+            f.fix = Some("lsa_ppl_on".into());
             out.push(f);
         }
     }
@@ -284,6 +287,36 @@ fn activation(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         f.manual = vec![t!("设置 → 系统 → 激活，使用正版密钥或数字许可证激活。", "Settings -> System -> Activation and activate with a genuine key or digital licence.")];
         Ok(vec![f])
     }
+}
+
+fn credential_caching(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    // HardeningKitty / Microsoft baseline: WDigest must not cache plain-text passwords.
+    // Windows 10 2004+ and Windows 11 disable it by default (value absent); an explicit 1 re-enables
+    // the legacy behaviour that allows tools like Mimikatz (sekurlsa) to read clear-text passwords.
+    let v = reg::get_u32_opt(Root::Lm, WDIGEST, "UseLogonCredential");
+    let enabled = matches!(v, Some(x) if x != 0);
+    if !enabled {
+        let mut f = ctx.ok(t!(
+            "WDigest 未缓存明文凭据（UseLogonCredential 为 0 / 缺省）",
+            "WDigest does not cache plain-text credentials (UseLogonCredential is 0 / absent)"
+        ));
+        f.evidence = vec![format!("HKLM\\{WDIGEST}\\UseLogonCredential = {v:?} (absent/0 = disabled)")];
+        return Ok(vec![f]);
+    }
+    let mut f = ctx.finding(
+        Severity::High,
+        t!(
+            "WDigest 允许在内存中缓存明文凭据（UseLogonCredential = 1）",
+            "WDigest is configured to cache plain-text credentials in memory (UseLogonCredential = 1)"
+        ),
+    );
+    f.detail = t!(
+        "启用该值后，登录时 lsass.exe 内存中会保留明文口令，Mimikatz 等凭据窃取工具可以直接读出。Windows 10 2004 / Windows 11 默认已禁用，只有旧系统兼容或恶意脚本/工具才会把它设为 1。",
+        "With this value enabled, lsass.exe keeps plain-text passwords in memory during logon and credential tools such as Mimikatz can read them directly. Windows 10 2004 / Windows 11 disable it by default; only legacy compatibility tweaks or malicious scripts/tools set it to 1."
+    );
+    f.evidence = vec![format!("HKLM\\{WDIGEST}\\UseLogonCredential = {v:?}")];
+    f.fix = Some("wdigest_off".into());
+    Ok(vec![f])
 }
 
 fn legacy_features(ctx: &mut Ctx) -> Result<Vec<Finding>> {

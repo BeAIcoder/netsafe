@@ -8,28 +8,28 @@
 
 ## 功能概览
 
-### 体检：13 个域、69 项检查
+### 体检：13 个域、72 项检查
 
 | 域 | 检查内容 |
 |---|---|
-| 杀毒与防护 | Windows Defender 实时防护 / 行为监控 / IOAV、防篡改、病毒库时效、禁用 Defender 的策略与排除项、服务与驱动启动类型、威胁历史、SmartScreen 与下载来源标记、第三方杀软注册 |
+| 杀毒与防护 | Windows Defender 实时防护 / 行为监控 / IOAV、防篡改、病毒库时效、禁用 Defender 的策略与排除项、服务与驱动启动类型、威胁历史、SmartScreen 与下载来源标记、第三方杀软注册、**Defender 接口不可用（被移除/禁用）告警**、**阻止安全软件（Defender/EDR）进程的防火墙规则（疑似 EDR 屏蔽）** |
 | 系统补丁与更新 | 系统版本支持周期（Windows 10/11 生命周期表）、更新暂停/禁用策略、最近一次成功安装更新、待重启、联机搜索缺失更新（Windows Update Agent） |
-| 防火墙 | 三个配置文件状态与默认入站、对公用网络生效的入站放行规则（远控软件 / 共享发现 / 投屏 / 开发工具 / 用户可写目录程序 / 全端口规则）、拦截日志 |
-| 端口与协议防护 | 依据内置高危端口目录（CISA KEV / #StopRansomware Guide / Microsoft KB832017 / MS17-010 / NVD 整理）：公用网络被防火墙放行的高危端口（445 SMB、139/137/138 NetBIOS、135 RPC、3389 RDP、23 Telnet、5985 WinRM、数据库/VNC 等，区分端口级放行与程序级规则）、木马/后门默认端口（4444、31337、12345、27374 等）的监听与外联、发现协议服务（SSDP/UPnP/WS-Discovery/mDNS）、高危端口监听清单 |
+| 防火墙 | 三个配置文件状态与默认入站、默认出站动作（只读展示）、对公用网络生效的入站放行规则（远控软件 / 共享发现 / 投屏 / 开发工具 / 用户可写目录程序 / 全端口规则）、拦截日志 |
+| 端口与协议防护 | 依据内置高危端口目录（CISA KEV / #StopRansomware Guide / Microsoft KB832017 / MS17-010 / NVD 整理）：公用网络被防火墙放行的高危端口（445 SMB、139/137/138 NetBIOS、135 RPC、3389 RDP、23 Telnet、5985 WinRM、数据库/VNC 等，区分端口级放行与程序级规则）、木马/后门默认端口（4444、31337、12345、27374 等）的监听与外联、发现协议服务（SSDP/UPnP/WS-Discovery/mDNS）、高危端口监听清单、**防火墙拦截日志分析（`pfirewall.log` 中公网来源的端口扫描/暴力破解尝试聚合）** |
 | SMB 与局域网共享 | SMBv1、SMB 签名与来宾登录、空会话限制、匿名访问与 NTLM 设置；每个共享的共享权限 + NTFS ACL + 共享内敏感文件（`.env`、私钥、证书、`id_rsa`…） |
 | 远程访问 | RDP（开关 / NLA / 安全层）、远程协助、WinRM、SSH/VNC 服务、第三方远控软件（ToDesk、向日葵/AweSun、TeamViewer、AnyDesk、RustDesk、WorkBuddy Remote 等） |
 | 账户与安全策略 | Guest / 系统默认账户、启用的本地账户与 UF_PASSWD_NOTREQD、管理员组成员、密码与锁定策略、UAC、AutoRun、自动锁屏、自动登录明文密码 |
-| 自启动与驻留排查 | Run/RunOnce、启动文件夹快捷方式、Winlogon、IFEO 调试器劫持、服务（路径/签名/高风险服务/未加引号路径）、计划任务（可疑命令行 / 用户可写目录 / 隐藏任务）、WMI 永久事件订阅、AppInit/AppCert/BootExecute/Winsock LSP/PortProxy/Netsh 助手/打印监视器/Active Setup/组策略脚本 |
-| 进程与网络连接 | 运行中进程签名与来源、可疑命令行、监听端口及属主、对外连接、hosts / DNS / 代理 / LLMNR / NetBIOS |
+| 自启动与驻留排查 | Run/RunOnce、启动文件夹快捷方式、Winlogon、IFEO 调试器劫持、服务（路径/签名/高风险服务/未加引号路径）、计划任务（可疑命令行 / 用户可写目录 / 隐藏任务）、WMI 永久事件订阅、AppInit/AppCert/BootExecute/Winsock LSP/PortProxy/Netsh 助手/打印监视器/Active Setup/组策略脚本（命令行可疑特征已扩展：凭据转储、Defender 篡改、日志/卷影清除、持久化等组合规则） |
+| 进程与网络连接 | 运行中进程签名与来源、可疑命令行（含 LSASS 转储 / Mimikatz / Set-MpPreference 篡改 / 防火墙关闭等组合规则）、监听端口及属主、对外连接、hosts / DNS / 代理 / LLMNR / NetBIOS |
 | 安全事件 | 登录失败与外部 IP 爆破、远程登录成功（公网 IP）、账户/组/审计策略变更、新服务安装、日志清空（回看天数可调，默认 14 天） |
 | 审计与日志 | 60 个高级审计子类别对照推荐表、安全/系统/PowerShell 日志容量、脚本块日志与 4688 命令行、安全日志回溯范围 |
-| 系统安全特性 | Secure Boot、BitLocker、TPM、VBS / 内存完整性 (HVCI) / Credential Guard、LSA 保护、测试签名模式、激活状态、遗留组件（PowerShell 2.0 / Telnet） |
+| 系统安全特性 | Secure Boot、BitLocker、TPM、VBS / 内存完整性 (HVCI) / Credential Guard、LSA 保护、**WDigest 明文凭据缓存**、测试签名模式、激活状态、遗留组件（PowerShell 2.0 / Telnet） |
 | 应用软件与浏览器 | 已装软件对照陈旧/停服目录（7-Zip、WinRAR、VMware、VirtualBox、.NET、Python、Node.js、Git、OpenSSH、PuTTY、EasyConnect 等）、浏览器版本、Chromium/Firefox 扩展权限（debugger / nativeMessaging / 全站 + 敏感权限；银行 UKey 扩展单独识别）、系统 PATH 可写目录、.NET Framework 版本、软件许可合规（Office 激活状态 / Adobe / Autodesk 安装与许可组件清单，只读审计） |
 
-### 修复：33 个可回滚动作
+### 修复：36 个可回滚动作
 
-- **推荐（默认勾选，20 项）**：恢复 Defender 实时防护与病毒库、PUA 拦截、恢复 SmartScreen、按推荐表设置审计策略、PowerShell 脚本块日志与 4688 命令行、扩大事件日志容量、解除更新暂停并（可选）安装缺失更新、启用防火墙并设为默认阻止入站、开启防火墙拦截日志、把共享/发现/投屏/开发工具规则移出“公用”网络、关闭 RDP / 远程协助 / WinRM、禁用 AutoRun、自动锁屏、恢复 UAC 安全桌面提示、停用高风险服务（远程注册表 / 路由与远程访问 / LPD / Telnet / FTP）、禁用 LLMNR 与 NetBIOS。
-- **需确认（默认不勾选，13 项）**：开启内存完整性 (HVCI，需重启)、禁用远控软件入站规则、**在“公用”网络阻止高危端口入站（`block_highrisk_ports_public`，含 445/139/135/3389 等，可能影响公用网络下的局域网共享）**、**在全部网络阻止高危端口入站（`block_highrisk_ports_all`，影响共享/打印/远程管理）**、**停止并禁用发现协议服务并关闭 mDNS（`discovery_services_off`）**、强制 SMB 签名、禁用来宾/匿名访问并收紧 NTLM、移除 SMBv1（需重启）、把共享目录内的敏感文件收紧为仅 SYSTEM + 管理员可读、应用推荐密码与锁定策略（最短 12 位 / 复杂度 / 历史 10 / 锁定 10 次 15 分钟 / 90 天过期）、对内置 Administrator 启用 UAC 提示、关闭自动登录并删除注册表明文密码、禁用打印后台处理程序。
+- **推荐（默认勾选，21 项）**：恢复 Defender 实时防护与病毒库、PUA 拦截、恢复 SmartScreen、按推荐表设置审计策略、PowerShell 脚本块日志与 4688 命令行、扩大事件日志容量、解除更新暂停并（可选）安装缺失更新、启用防火墙并设为默认阻止入站、开启防火墙拦截日志、把共享/发现/投屏/开发工具规则移出“公用”网络、关闭 RDP / 远程协助 / WinRM、禁用 AutoRun、自动锁屏、恢复 UAC 安全桌面提示、停用高风险服务（远程注册表 / 路由与远程访问 / LPD / Telnet / FTP）、禁用 LLMNR 与 NetBIOS、**禁用 WDigest 明文凭据缓存（`wdigest_off`）**。
+- **需确认（默认不勾选，15 项）**：开启内存完整性 (HVCI，需重启)、**开启 LSA 保护（`lsa_ppl_on`，需重启）**、禁用远控软件入站规则、**在“公用”网络阻止高危端口入站（`block_highrisk_ports_public`，含 445/139/135/3389 等，可能影响公用网络下的局域网共享）**、**在全部网络阻止高危端口入站（`block_highrisk_ports_all`，影响共享/打印/远程管理）**、**停止并禁用发现协议服务并关闭 mDNS（`discovery_services_off`）**、**禁用阻止安全软件进程的防火墙规则（`disable_edr_block_rules`，疑似 EDR 屏蔽；企业受管策略勿用）**、强制 SMB 签名、禁用来宾/匿名访问并收紧 NTLM、移除 SMBv1（需重启）、把共享目录内的敏感文件收紧为仅 SYSTEM + 管理员可读、应用推荐密码与锁定策略（最短 12 位 / 复杂度 / 历史 10 / 锁定 10 次 15 分钟 / 90 天过期）、对内置 Administrator 启用 UAC 提示、关闭自动登录并删除注册表明文密码、禁用打印后台处理程序。
 
 ### 进度、日志与报告
 
@@ -86,7 +86,7 @@ NetSafe.exe --lang zh|en ...
 .\NetSafe.exe undo --last --yes
 ```
 
-**开发文档**：[开发计划](docs/开发计划.md)（本迭代目标、权威依据、端口目录表、后续优化 Backlog）与 [开发进展](docs/开发进展.md)（各功能实现状态、验证记录、遗留问题）。
+**开发文档**：[开发计划（v0.2）](docs/开发计划.md) 与 [开发进展（v0.2）](docs/开发进展.md)、[开源安全工具调研报告](docs/调研报告-开源安全工具.md)、[v0.3.0 开发计划](docs/开发计划-v0.3.0.md)、[v0.3.0 开发进展](docs/开发进展-v0.3.0.md)。
 
 > 本 EXE 为窗口子系统程序：在交互式 cmd/PowerShell 提示符下直接运行时，提示符可能先于程序返回；脚本中请用 `Start-Process -Wait` 或管道（如 `.\NetSafe.exe scan | Out-Host`），Git Bash / 批处理会正常等待。可用 `--lang en` 切换英文。
 
@@ -120,6 +120,7 @@ NetSafe.exe --lang zh|en ...
 - **高危端口阻止规则（需确认组）**：`block_highrisk_ports_public` 在“公用”网络阻止 445/139/137/138/135/3389/23/21/5985 等端口，`block_highrisk_ports_all` 在全部网络阻止，可能影响局域网共享、打印、远程管理；两者默认不勾选，执行前请先演练，执行后可用 `undo` 撤销。本机当前若在“公用”网络使用文件共享，请先把网络改为“专用”或只针对端口做手工例外。`discovery_services_off` 会停止并禁用 `FDResPub` / `fdPHost` / `SSDPSRV` / `upnphost` 并设置 `EnableMDNS=0`，可能影响“网络发现”/投屏/UPnP。
 - **端口目录与木马端口为内置清单**：来源和更新日期标注在 `src/catalog/ports.rs` 与 `docs/开发计划.md`，不会自动在线同步；木马/后门默认端口命中属于启发式信号（可能误报 IRC 客户端、开发工具等），需要人工核查，不自动结束进程。Windows 防火墙无法替代 EDR/IPS；“阻止规则”只覆盖目录中的端口，不能防御使用任意端口的木马。
 - **软件许可合规（Office / Adobe / Autodesk）**：只读检查，依赖本机卸载注册表、ClickToRun 配置、WMI `SoftwareLicensingProduct` 与许可服务状态；Microsoft 365 订阅登录激活等场景可能读不到本地记录，此时给出“无法判定请手动核对”。**不提供、也不实现任何屏蔽/绕过正版检测的功能**，未激活产品请通过合法授权激活。
+- **v0.3.0 新增检测的边界**：命令行攻击特征（凭据转储 / Defender 篡改 / 日志与卷影清除 / 持久化等）为启发式组合规则，正常运维脚本也可能命中，需要人工认领；`ports_blocked_log` 只读解析本机 `pfirewall.log`（默认回看 14 天，Windows 防火墙日志为本地时间），日志未开启或无记录时给出提示；`defender_firewall_blocks` / `disable_edr_block_rules` 只覆盖 Windows 防火墙（WDF）规则，纯 WFP 过滤器（如部分 EDRSilencer 用法）不在检查范围；`lsa_ppl_on` 需要重启生效，极少数旧版 LSA 插件/驱动可能不兼容，因此在“需确认”组；`wdigest_off` 仅在本机 `UseLogonCredential` 为非 0 时才写入 0，可回滚。
 - **不替代 EDR**：针对“无文件”、内核级或供应链攻击的检测能力有限。
 - **报告体量**：体检时读取事件日志、签名验证、扫描浏览器扩展与共享目录，通常数秒到十几秒（取决于共享目录大小与主机上已安装的软件数量）。
 
@@ -212,13 +213,13 @@ src/
   sys/                         Windows 访问层：reg、wmi、sysinfo、scm、netapi、security(ACL/SDDL)、
                                fw(防火墙 COM)、ports、process(签名 + 目录签名)、audit、evtlog、
                                cmds(白名单工具)、wua(Windows Update Agent)、schtasks、cmdline、com
-  checks/                      13 个检测域模块（69 项检查）
-  fix/                         修复引擎：ctx（记账/计划/复验辅助）、steps（33 个修复）、mod（调度）
+  checks/                      13 个检测域模块（72 项检查）
+  fix/                         修复引擎：ctx（记账/计划/复验辅助）、steps（36 个修复）、mod（调度）
   report/                      html.rs（自包含报告）、json
   catalog/                     内置数据：系统生命周期、审计推荐表、防火墙规则分类、远控软件、
                                高危端口目录(ports.rs)、敏感文件名、陈旧软件目录、可疑命令行特征
   ui/app.rs                    egui 图形界面（体检/修复/回滚 + 实时日志 + 进度条）
-docs/                          开发计划.md（目标/依据/方案/Backlog）、开发进展.md（状态/验证记录）
+docs/                          开发计划 / 开发进展（v0.2、v0.3.0）、开源安全工具调研报告
 .github/workflows/             ci.yml（构建与测试）、release.yml（打 tag 自动发布 EXE，可选 PFX 签名）
 codesign/NetSafe-codesign.cer  自签名代码签名证书的公钥部分（可公开；私钥在本机存储中不进仓库）
 scripts/sign.ps1               本地签名/验签脚本（SHA-256 + RFC 3161 时间戳；-SelfSigned / -PfxPath / -VerifyOnly）

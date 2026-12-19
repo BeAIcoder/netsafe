@@ -2,12 +2,15 @@
 //! protocols. Cross-checks the catalog (`crate::catalog::ports`, built from CISA KEV,
 //! #StopRansomware Guide, Microsoft KB832017 / MS17-010 and NVD) against live listeners and
 //! Windows Firewall rules.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{BufRead, BufReader};
 
 use anyhow::Result;
+use chrono::{Local, NaiveDateTime};
 
 use crate::catalog::ports as catalog;
 use crate::catalog::ports::Proto;
+use crate::checks::events::{classify_ip, IpClass};
 use crate::engine::{add, CheckDef, Ctx};
 use crate::model::{Domain, Finding, Severity};
 use crate::sys::cmdline::{is_under_windows, is_user_area};
@@ -23,6 +26,7 @@ pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "ports_malware_activity", Domain::Ports, 3, false, || t!("木马/后门常用端口的监听与外联", "Listeners and outbound connections on malware/backdoor ports"), malware_activity);
     add(v, "ports_discovery_protocols", Domain::Ports, 3, false, || t!("发现协议与 UPnP 服务", "Discovery protocols and UPnP services"), discovery_protocols);
     add(v, "ports_listeners", Domain::Ports, 1, false, || t!("高危端口监听清单", "High-risk port listener inventory"), listeners);
+    add(v, "ports_blocked_log", Domain::Ports, 3, false, || t!("防火墙拦截日志（端口扫描/暴力破解尝试）", "Firewall log: port scans and brute-force attempts"), blocked_log);
 }
 
 /// Does an `INetFwRule::LocalPorts` value cover `port`? `*`, `Any` or an empty value means every
@@ -510,6 +514,268 @@ fn listeners(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     Ok(vec![f])
 }
 
+// ---------------------------------------------------------------------------------------------
+// Windows Firewall log analysis (pfirewall.log)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default, Clone)]
+struct SrcAgg {
+    count: usize,
+    ports: BTreeSet<u16>,
+    high_risk: usize,
+    watched: usize,
+}
+
+#[derive(Default)]
+struct LogStats {
+    drops: usize,
+    inbound: usize,
+    outbound: usize,
+    public_inbound: usize,
+    public_high_risk: usize,
+    public_sources: BTreeMap<String, SrcAgg>,
+    private_sources: BTreeMap<String, SrcAgg>,
+    by_port: BTreeMap<u16, usize>,
+    high_risk_ports: BTreeMap<u16, usize>,
+    watched_ports: BTreeMap<u16, usize>,
+}
+
+fn firewall_log_path() -> String {
+    for key in ["PublicProfile", "StandardProfile", "DomainProfile"] {
+        let path = format!(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging");
+        if let Some(p) = reg::get_string_opt(Root::Lm, &path, "LogFilePath") {
+            let p = p.trim();
+            if !p.is_empty() {
+                return crate::sys::sysinfo::expand_env(p);
+            }
+        }
+    }
+    format!(r"{}\System32\LogFiles\Firewall\pfirewall.log", crate::sys::sysinfo::windows_dir())
+}
+
+fn log_field<'a>(f: &[&'a str], idx: &HashMap<String, usize>, name: &str, default: usize) -> &'a str {
+    let i = idx.get(name).copied().unwrap_or(default);
+    f.get(i).copied().unwrap_or("")
+}
+
+/// Parses Windows Firewall W3C log lines. Counts DROP events at or after `cutoff` (local time as
+/// written by the firewall service), splits inbound (`RECEIVE`) and outbound (`SEND`) and
+/// aggregates inbound drops by source IP and destination port. The direction token is written in
+/// a late column whose header name differs between Windows versions, so it is located by value.
+fn parse_fw_log_lines<R: BufRead>(reader: R, cutoff: NaiveDateTime) -> LogStats {
+    let mut st = LogStats::default();
+    let mut idx: HashMap<String, usize> = HashMap::new();
+    for line in reader.lines() {
+        let Ok(line) = line else { continue };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#Fields:") {
+            idx.clear();
+            for (i, name) in rest.split_whitespace().enumerate() {
+                idx.insert(name.to_ascii_lowercase(), i);
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 8 {
+            continue;
+        }
+        let date = log_field(&f, &idx, "date", 0);
+        let time = log_field(&f, &idx, "time", 1);
+        let Ok(ts) = NaiveDateTime::parse_from_str(&format!("{date} {time}"), "%Y-%m-%d %H:%M:%S") else { continue };
+        if ts < cutoff {
+            continue;
+        }
+        let action = log_field(&f, &idx, "action", 2);
+        if !action.eq_ignore_ascii_case("DROP") {
+            continue;
+        }
+        let proto = log_field(&f, &idx, "protocol", 3);
+        let src = log_field(&f, &idx, "src-ip", 4);
+        let dst_port: u16 = log_field(&f, &idx, "dst-port", 7).parse().unwrap_or(0);
+        let direction = f.iter().skip(8).find(|tok| tok.eq_ignore_ascii_case("RECEIVE") || tok.eq_ignore_ascii_case("SEND")).copied().unwrap_or("RECEIVE");
+        st.drops += 1;
+        if direction.eq_ignore_ascii_case("SEND") {
+            st.outbound += 1;
+            continue;
+        }
+        st.inbound += 1;
+        let cat = catalog::lookup(dst_port, proto);
+        let is_high = cat.map(|c| c.severity == Severity::High).unwrap_or(false);
+        let is_watched = cat.is_some();
+        let entry = match classify_ip(src) {
+            IpClass::External => {
+                st.public_inbound += 1;
+                if is_high {
+                    st.public_high_risk += 1;
+                }
+                st.public_sources.entry(src.to_string()).or_default()
+            }
+            _ => st.private_sources.entry(src.to_string()).or_default(),
+        };
+        entry.count += 1;
+        if dst_port != 0 {
+            entry.ports.insert(dst_port);
+            *st.by_port.entry(dst_port).or_default() += 1;
+        }
+        if is_high {
+            entry.high_risk += 1;
+            if dst_port != 0 {
+                *st.high_risk_ports.entry(dst_port).or_default() += 1;
+            }
+        }
+        if is_watched {
+            entry.watched += 1;
+            if dst_port != 0 {
+                *st.watched_ports.entry(dst_port).or_default() += 1;
+            }
+        }
+    }
+    st
+}
+
+fn top_sources(map: &BTreeMap<String, SrcAgg>, n: usize) -> Vec<(String, SrcAgg)> {
+    let mut v: Vec<(String, SrcAgg)> = map.iter().map(|(k, a)| (k.clone(), a.clone())).collect();
+    v.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+fn top_ports(map: &BTreeMap<u16, usize>, n: usize) -> Vec<(u16, usize)> {
+    let mut v: Vec<(u16, usize)> = map.iter().map(|(k, c)| (*k, *c)).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
+}
+
+fn port_label(port: u16) -> String {
+    match catalog::RISK_PORTS.iter().find(|p| p.port == port) {
+        Some(p) => format!("{port} ({})", if crate::i18n::zh() { p.service_zh } else { p.service_en }),
+        None => port.to_string(),
+    }
+}
+
+fn blocked_log(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let path = firewall_log_path();
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            let mut f = ctx.ok(t!(
+                "未找到防火墙拦截日志（日志可能未开启或尚无拦截记录）",
+                "No firewall drop log found (logging may be off or nothing has been dropped yet)"
+            ));
+            f.detail = t!(
+                "Windows 防火墙把被丢弃的连接写入 pfirewall.log。开启拦截日志后（修复项 fw_logging），这里会汇总回看窗口内来自公网的扫描与暴力破解尝试。",
+                "Windows Firewall writes dropped connections to pfirewall.log. Once drop logging is enabled (fix fw_logging) this check summarises inbound scans and brute-force attempts from public IPs in the look-back window."
+            );
+            f.evidence = vec![format!("path: {path} | open error: {e}")];
+            return Ok(vec![f]);
+        }
+    };
+    let days = ctx.days.max(1) as i64;
+    let cutoff = Local::now().naive_local() - chrono::Duration::days(days);
+    let st = parse_fw_log_lines(BufReader::new(file), cutoff);
+    let mut out = Vec::new();
+    if st.inbound == 0 && st.outbound == 0 {
+        let mut f = ctx.ok(tf!(
+            "防火墙日志在回看 {d} 天内没有被拦截的连接",
+            "The firewall log has no dropped connections in the last {d} days",
+            d = days
+        ));
+        f.evidence = vec![format!("log: {path} | window: last {days} days")];
+        return Ok(vec![f]);
+    }
+
+    if st.public_inbound > 0 {
+        let max_pub = st.public_sources.values().map(|a| a.count).max().unwrap_or(0);
+        let sev = if st.public_high_risk > 0 || max_pub >= 20 { Severity::Medium } else { Severity::Low };
+        let mut f = ctx.finding(
+            sev,
+            tf!(
+                "防火墙日志：回看 {d} 天拦截来自公网 IP 的 {n} 次入站尝试（来源 {m} 个）",
+                "Firewall log: {n} inbound attempts from public IPs dropped in the last {d} days ({m} source(s))",
+                d = days,
+                n = st.public_inbound,
+                m = st.public_sources.len()
+            ),
+        );
+        f.detail = t!(
+            "防火墙丢弃了这些来自公网地址的入站连接，通常意味着扫描器、僵尸网络或暴力破解正在探测本机（或你的公网 IP）。如果本机没有对外提供服务，这属于正常拦截；请确认路由器没有把 RDP(3389)、SMB(445)、远程管理等端口转发到这台电脑，并保持防火墙开启。",
+            "The firewall dropped these inbound connections from public addresses, which usually means a scanner, botnet or brute-force attempt is probing this PC (or your public IP). If this PC serves nothing to the internet, blocking them is expected; make sure the router does not forward RDP (3389), SMB (445) or remote administration ports to this PC and keep the firewall on."
+        );
+        let mut ev = vec![format!(
+            "log: {path} | window: last {days} days | inbound DROP={} outbound DROP={}",
+            st.inbound, st.outbound
+        )];
+        for (ip, a) in top_sources(&st.public_sources, 10) {
+            let ports: Vec<String> = a.ports.iter().take(8).map(|p| port_label(*p)).collect();
+            ev.push(format!(
+                "public {ip}: {} attempt(s) → ports [{}]{}",
+                a.count,
+                ports.join(", "),
+                if a.high_risk > 0 { format!(" | high-risk targets: {}", a.high_risk) } else { String::new() }
+            ));
+        }
+        if !st.high_risk_ports.is_empty() {
+            ev.push(format!(
+                "high-risk target ports: {}",
+                top_ports(&st.high_risk_ports, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+            ));
+        } else if !st.watched_ports.is_empty() {
+            ev.push(format!(
+                "watched target ports: {}",
+                top_ports(&st.watched_ports, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        ev.push(format!(
+            "top target ports: {}",
+            top_ports(&st.by_port, 8).iter().map(|(p, c)| format!("{p} ×{c}")).collect::<Vec<_>>().join(", ")
+        ));
+        f.evidence = ev;
+        f.advice = t!(
+            "不要把远程桌面/文件共享等端口从路由器转发到本机；如需远程访问请使用 VPN。可结合“公用网络放行的高危端口”检查确认本机没有对外放行；必要时在上级防火墙/安全组封禁这些来源 IP。",
+            "Do not forward RDP/file-sharing ports from the router to this PC; use a VPN for remote access. Review the public-network exposure check to confirm nothing is allowed inbound, and block the source IPs at the perimeter firewall/security group if needed."
+        );
+        out.push(f);
+        return Ok(out);
+    }
+
+    // only private/local sources (very common: LAN multicast SSDP/mDNS is dropped on Public networks)
+    let mut f = ctx.finding(
+        Severity::Info,
+        tf!(
+            "防火墙日志：回看 {d} 天拦截 {n} 次入站连接，均为私有/本地来源（无公网扫描迹象）",
+            "Firewall log: {n} inbound connections dropped in the last {d} days, all from private/local sources (no public scanning seen)",
+            d = days,
+            n = st.inbound
+        ),
+    );
+    f.detail = t!(
+        "被丢弃的入站包来自局域网或本机地址（常见于 SSDP/mDNS 组播、邻居设备发现或内网扫描）。这通常无害；如果数量异常大或来源可疑，可排查同网段设备。",
+        "The dropped inbound packets come from LAN or local addresses (common for SSDP/mDNS multicast, neighbour discovery or a LAN scan). Usually harmless; investigate LAN devices if the volume is unusually high or sources look wrong."
+    );
+    let mut ev = vec![format!(
+        "log: {path} | window: last {days} days | inbound DROP={} outbound DROP={}",
+        st.inbound, st.outbound
+    )];
+    for (ip, a) in top_sources(&st.private_sources, 6) {
+        let ports: Vec<String> = a.ports.iter().take(6).map(|p| port_label(*p)).collect();
+        ev.push(format!("private/local {ip}: {} drop(s) → ports [{}]", a.count, ports.join(", ")));
+    }
+    ev.push(format!(
+        "top target ports: {}",
+        top_ports(&st.by_port, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+    ));
+    f.evidence = ev;
+    out.push(f);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,5 +864,46 @@ mod tests {
         svchost.app = r"%SystemRoot%\system32\svchost.exe".into();
         assert!(allow_rule_exposes(&svchost, "TCP", 135, &["svchost.exe".into()]));
         assert!(!allow_rule_exposes(&svchost, "TCP", 135, &["System".into()]));
+    }
+
+    #[test]
+    fn parses_firewall_drop_log() {
+        let log = "\
+#Version: 1.5\r
+#Software: Microsoft Windows Firewall\r
+#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path pid\r
+2026-12-19 10:00:00 DROP TCP 203.0.113.7 10.0.0.5 51234 445 60 S 1 0 0 - - - RECEIVE 4\r
+2026-12-19 10:00:01 DROP TCP 203.0.113.7 10.0.0.5 51235 445 60 S 1 0 0 - - - RECEIVE 4\r
+2026-12-19 10:00:02 DROP TCP 198.51.100.9 10.0.0.5 41000 23 60 S 1 0 0 - - - RECEIVE 4\r
+2026-12-19 10:00:03 DROP UDP 192.168.1.20 239.255.255.250 5353 1900 100 - - - - - - - RECEIVE 4\r
+2026-12-19 10:00:04 DROP TCP 10.0.0.5 198.51.100.9 50000 443 60 S 1 0 0 - - - SEND 4\r
+2026-12-19 10:00:05 ALLOW TCP 10.0.0.5 10.0.0.1 50001 445 60 S 1 0 0 - - - RECEIVE 4\r
+";
+        let cutoff = NaiveDateTime::parse_from_str("2026-12-18 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let st = parse_fw_log_lines(log.as_bytes(), cutoff);
+        assert_eq!(st.drops, 5);
+        assert_eq!(st.inbound, 4);
+        assert_eq!(st.outbound, 1);
+        assert_eq!(st.public_inbound, 3);
+        assert_eq!(st.public_high_risk, 3);
+        assert_eq!(st.public_sources.len(), 2);
+        let a = &st.public_sources["203.0.113.7"];
+        assert_eq!(a.count, 2);
+        assert!(a.ports.contains(&445));
+        assert_eq!(a.high_risk, 2);
+        assert_eq!(st.private_sources["192.168.1.20"].count, 1);
+        assert_eq!(st.by_port[&445], 2);
+        assert_eq!(st.by_port[&1900], 1);
+        assert_eq!(st.by_port[&23], 1);
+        assert_eq!(st.high_risk_ports[&445], 2);
+        assert_eq!(st.high_risk_ports[&23], 1);
+        // window: only rows at or after the cutoff count
+        let cutoff2 = NaiveDateTime::parse_from_str("2026-12-19 10:00:02", "%Y-%m-%d %H:%M:%S").unwrap();
+        let st2 = parse_fw_log_lines(log.as_bytes(), cutoff2);
+        assert_eq!(st2.drops, 3);
+        assert_eq!(st2.public_inbound, 1);
+        assert_eq!(st2.outbound, 1);
+        let cutoff3 = NaiveDateTime::parse_from_str("2026-12-20 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        assert_eq!(parse_fw_log_lines(log.as_bytes(), cutoff3).drops, 0);
     }
 }

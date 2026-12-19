@@ -19,6 +19,7 @@ pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "defender_history", Domain::Defender, 1, false, || t!("Defender 威胁历史", "Defender threat history"), history);
     add(v, "smartscreen", Domain::Defender, 1, false, || t!("SmartScreen 与下载来源标记", "SmartScreen and download warnings"), smartscreen);
     add(v, "other_av", Domain::Defender, 1, false, || t!("第三方杀毒软件注册", "Third-party antivirus registration"), other_av);
+    add(v, "defender_firewall_blocks", Domain::Defender, 1, false, || t!("阻止安全软件进程的防火墙规则", "Firewall rules blocking security software"), firewall_blocks);
 }
 
 /// Names of non-Defender antivirus products Windows currently reports as enabled.
@@ -41,7 +42,31 @@ fn status(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         Ok(w) => w,
         Err(e) => {
             tracing::debug!("Defender WMI namespace: {e:#}");
-            return Ok(ctx.skipped(t!("Defender 管理接口不可用（未安装 Defender 或系统版本不含该接口）。", "The Defender management interface is not available (Defender not installed or not part of this Windows edition).")));
+            let third = active_third_party_av();
+            if !third.is_empty() {
+                return Ok(ctx.skipped(tf!(
+                    "Defender 管理接口不可用，但检测到第三方杀毒软件正在工作：{}",
+                    "The Defender management interface is unavailable, but third-party antivirus is active: {}",
+                    third.join(", ")
+                )));
+            }
+            let mut f = ctx.finding(
+                Severity::High,
+                t!("Windows Defender 接口不可用（Defender 可能已被移除或禁用）", "Windows Defender interface is unavailable (Defender may have been removed or disabled)"),
+            );
+            f.detail = t!(
+                "系统里没有正在工作的第三方杀毒软件，同时 Windows Defender 的管理接口（root\\Microsoft\\Windows\\Defender）不可用或查询失败。常见原因包括：使用“移除/禁用 Defender”类工具（如 windows-defender-remover、defendnot、no-defender 等）破坏了 Defender、服务被删除、或系统是缺少 Defender 的特殊版本。没有杀毒防护会显著增加被木马/勒索软件感染的风险。",
+                "No third-party antivirus is active and the Windows Defender management interface (root\\Microsoft\\Windows\\Defender) is unavailable or the query failed. Common causes: a 'Defender remover/disable' tool (windows-defender-remover, defendnot, no-defender ...) damaged Defender, its services were deleted, or this is a special edition without Defender. Running without antivirus greatly raises the risk of trojan/ransomware infection."
+            );
+            f.evidence = vec![
+                format!("WMI namespace root\\Microsoft\\Windows\\Defender: {e:#}"),
+                "no active third-party antivirus registered in SecurityCenter2".into(),
+            ];
+            f.manual = vec![
+                t!("打开 Windows 安全中心，查看“病毒和威胁防护”是否可用；如被移除，请通过“设置 → 系统 → 恢复”或系统文件修复（DISM /Online /Cleanup-Image /RestoreHealth）恢复，必要时重装系统。", "Open Windows Security and check whether Virus & threat protection is available; if it was removed, restore it via Settings -> System -> Recovery or system file repair (DISM /Online /Cleanup-Image /RestoreHealth), or reinstall Windows if needed."),
+                t!("不要运行来源不明的“移除/禁用 Defender”工具；如安装了此类工具，请卸载并用 Defender 完整/离线扫描。", "Do not run unknown 'remove/disable Defender' tools; uninstall them and run a Defender full/offline scan."),
+            ];
+            return Ok(vec![f]);
         }
     };
     let row = match w.query_lossy("SELECT * FROM MSFT_MpComputerStatus").into_iter().next() {
@@ -372,4 +397,129 @@ fn other_av(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         f.detail = t!("除 Windows Defender 外还注册了第三方杀毒软件；请确认它是你自己安装且正在更新的。", "Besides Windows Defender a third-party antivirus product is registered; confirm you installed it and that it updates.");
     }
     Ok(vec![f])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Security software blocked by firewall rules (EDRSilencer / BlockEDRTraffic style)
+// ---------------------------------------------------------------------------------------------
+
+const SECURITY_PROCESSES: &[&str] = &[
+    "msmpeng.exe",
+    "mpdefendercore.exe",
+    "nissrv.exe",
+    "mpcmdrun.exe",
+    "smartscreen.exe",
+    "securityhealthservice.exe",
+    "securityhealthsystray.exe",
+    "mssense.exe",
+    "senseir.exe",
+    "sensecncproxy.exe",
+    "msseces.exe",
+];
+
+fn exe_base(app: &str) -> String {
+    app.trim().rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// A firewall Block rule aimed at a security product process (or carrying a known EDR-blocker
+/// name). Covers the Windows Firewall (WDF) part of tools like EDRSilencer / BlockEDRTraffic.
+pub fn is_edr_block_rule(r: &crate::sys::fw::FwRule) -> bool {
+    if r.allow || !r.enabled {
+        return false;
+    }
+    let n = r.name.to_ascii_lowercase();
+    if n.contains("edrsilencer") || n.contains("blockedrtraffic") || n.contains("block edr") {
+        return true;
+    }
+    let base = exe_base(&r.app);
+    !base.is_empty() && SECURITY_PROCESSES.contains(&base.as_str())
+}
+
+/// Enabled firewall Block rules that target security software processes, with their COM objects
+/// (for the `disable_edr_block_rules` fix).
+pub fn edr_block_candidates(fw: &crate::sys::fw::Fw) -> Vec<(crate::sys::fw::FwRule, windows::Win32::NetworkManagement::WindowsFirewall::INetFwRule)> {
+    match fw.rules_obj() {
+        Ok(rules) => rules.into_iter().filter(|(r, _)| is_edr_block_rule(r)).collect(),
+        Err(_) => vec![],
+    }
+}
+
+fn firewall_blocks(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let fw = crate::sys::fw::Fw::open()?;
+    let rules = fw.rules()?;
+    let block_total = rules.iter().filter(|r| r.enabled && !r.allow).count();
+    let hits: Vec<&crate::sys::fw::FwRule> = rules.iter().filter(|r| is_edr_block_rule(r)).collect();
+    if hits.is_empty() {
+        let mut f = ctx.ok(t!("未发现阻止安全软件（Defender / EDR）进程的防火墙规则", "No firewall rule blocks security software (Defender / EDR) processes"));
+        f.evidence = vec![format!("checked {block_total} enabled block rule(s) of {} total", rules.len())];
+        return Ok(vec![f]);
+    }
+    let mut f = ctx.finding(
+        Severity::High,
+        tf!("发现 {n} 条阻止安全软件进程的防火墙规则（疑似 EDR 屏蔽）", "{n} firewall rule(s) block security software processes (possible EDR silencing)", n = hits.len()),
+    );
+    f.detail = t!(
+        "这些启用的防火墙阻止规则针对 Windows Defender / EDR 的可执行文件（如 MsMpEng.exe、NisSrv.exe、MpCmdRun.exe、SenseIR.exe）。攻击者或“EDR 屏蔽”工具（如 EDRSilencer、BlockEDRTraffic）会用这种方式让杀毒/EDR 无法上报、无法更新或无法云端查询，从而在感染后不被发现。除非这是你所在单位受管 EDR 的明确策略，否则应禁用/删除这些规则。",
+        "These enabled firewall Block rules target Windows Defender / EDR executables (e.g. MsMpEng.exe, NisSrv.exe, MpCmdRun.exe, SenseIR.exe). Attackers and 'EDR silencing' tools (EDRSilencer, BlockEDRTraffic) use this to stop antivirus/EDR reporting, updating or cloud lookups so infections stay hidden. Disable/remove these rules unless they are an explicit policy from your organisation's managed EDR."
+    );
+    f.evidence = hits
+        .iter()
+        .take(12)
+        .map(|r| {
+            format!(
+                "rule {:?} | app={} | {} | profiles={} | enabled={} action=BLOCK",
+                r.name,
+                if r.app.is_empty() { "-" } else { &r.app },
+                if r.inbound { "inbound" } else { "outbound" },
+                r.profiles_text(),
+                r.enabled
+            )
+        })
+        .collect();
+    f.fix = Some("disable_edr_block_rules".into());
+    f.advice = t!(
+        "如确认不是单位 EDR 管理策略：执行修复以禁用这些规则（可回滚），随后运行 Defender 完整/离线扫描，并检查是哪个程序添加了这些规则。",
+        "If this is not a managed EDR policy: apply the fix to disable these rules (reversible), then run a Defender full/offline scan and find out which program created them."
+    );
+    Ok(vec![f])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sys::fw::FwRule;
+
+    fn rule(name: &str, app: &str, allow: bool, enabled: bool) -> FwRule {
+        FwRule {
+            name: name.into(),
+            group: String::new(),
+            description: String::new(),
+            app: app.into(),
+            service: String::new(),
+            protocol: 6,
+            local_ports: String::new(),
+            remote_ports: String::new(),
+            local_addresses: String::new(),
+            remote_addresses: "*".into(),
+            inbound: false,
+            enabled,
+            allow,
+            profiles: 7,
+            edge_traversal: false,
+        }
+    }
+
+    #[test]
+    fn detects_edr_block_rules_without_false_positives() {
+        assert!(is_edr_block_rule(&rule("x", r"C:\Program Files\Windows Defender\MsMpEng.exe", false, true)));
+        assert!(is_edr_block_rule(&rule("x", r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\SenseIR.exe", false, true)));
+        // allow rules, disabled rules and unrelated programs are not flagged
+        assert!(!is_edr_block_rule(&rule("x", r"C:\Program Files\Windows Defender\MsMpEng.exe", true, true)));
+        assert!(!is_edr_block_rule(&rule("x", r"C:\Program Files\Windows Defender\MsMpEng.exe", false, false)));
+        assert!(!is_edr_block_rule(&rule("x", r"C:\Program Files\Google\Chrome\chrome.exe", false, true)));
+        assert!(!is_edr_block_rule(&rule("x", "", false, true)));
+        // known tool rule names
+        assert!(is_edr_block_rule(&rule("EDRSilencer-rule", "", false, true)));
+        assert!(is_edr_block_rule(&rule("BlockEDRTraffic", r"C:\Windows\System32\netsh.exe", false, true)));
+    }
 }

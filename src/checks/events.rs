@@ -18,14 +18,14 @@ pub fn register(v: &mut Vec<CheckDef>) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IpClass {
+pub(crate) enum IpClass {
     Local,
     Private,
     External,
 }
 
 /// Classifies an `IpAddress` field of a logon event (may carry an `::ffff:` mapped prefix).
-fn classify_ip(raw: &str) -> IpClass {
+pub(crate) fn classify_ip(raw: &str) -> IpClass {
     let t = raw.trim().trim_matches(|c| c == '[' || c == ']').to_string();
     let lower = t.to_ascii_lowercase();
     let v4_mapped = lower.strip_prefix("::ffff:").map(|s| s.to_string()).unwrap_or(t);

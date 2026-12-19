@@ -33,8 +33,15 @@ fn profiles(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     for (p, label) in [(PROFILE_DOMAIN, "Domain"), (PROFILE_PRIVATE, "Private"), (PROFILE_PUBLIC, "Public")] {
         let on = fw.firewall_enabled(p).unwrap_or(false);
         let block = fw.default_inbound_blocked(p).unwrap_or(true);
+        let out_block = fw.default_outbound_blocked(p).unwrap_or(false);
         let is_active = active & p != 0;
-        ev.push(format!("{label}: {} | default inbound {} | {}", if on { "enabled" } else { "DISABLED" }, if block { "block" } else { "ALLOW" }, if is_active { "active now" } else { "not active" }));
+        ev.push(format!(
+            "{label}: {} | default inbound {} | default outbound {} | {}",
+            if on { "enabled" } else { "DISABLED" },
+            if block { "block" } else { "ALLOW" },
+            if out_block { "block" } else { "allow" },
+            if is_active { "active now" } else { "not active" }
+        ));
         if !on {
             disabled_profiles.push(label);
         }
