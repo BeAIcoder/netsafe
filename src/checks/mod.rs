@@ -7,6 +7,7 @@ pub mod events;
 pub mod firewall;
 pub mod patches;
 pub mod persistence;
+pub mod ports;
 pub mod processes;
 pub mod remote;
 pub mod smb;
@@ -20,6 +21,7 @@ pub fn all() -> Vec<CheckDef> {
     defender::register(&mut v);
     patches::register(&mut v);
     firewall::register(&mut v);
+    ports::register(&mut v);
     smb::register(&mut v);
     remote::register(&mut v);
     accounts::register(&mut v);

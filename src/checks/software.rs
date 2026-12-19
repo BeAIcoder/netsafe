@@ -20,6 +20,7 @@ pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "browser_extensions", Domain::Software, 5, false, || t!("浏览器扩展权限", "Browser extension permissions"), browser_extensions);
     add(v, "path_writable", Domain::Software, 2, false, || t!("系统 PATH 中的可写目录", "Writable directories on the system PATH"), path_writable);
     add(v, "dotnet_framework", Domain::Software, 1, false, || t!(".NET Framework 版本", ".NET Framework version"), dotnet_framework);
+    add(v, "license_compliance", Domain::Software, 2, false, || t!("软件许可合规（Office / Adobe / Autodesk）", "Software license compliance (Office / Adobe / Autodesk)"), license_compliance);
 }
 
 #[derive(Clone, Debug)]
@@ -602,4 +603,256 @@ fn dotnet_framework(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         }
     };
     Ok(vec![f])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Software license compliance (Office / Adobe / Autodesk)
+// ---------------------------------------------------------------------------------------------
+
+/// ApplicationId of Microsoft Office products in `SoftwareLicensingProduct`.
+const OFFICE_APP_ID: &str = "0ff1ce15-a989-479d-af46-f275c6370663";
+
+/// `SoftwareLicensingProduct.LicenseStatus` (SLS) -> readable label.
+pub fn license_status_name(status: u32) -> String {
+    match status {
+        0 => t!("未许可 (Unlicensed)", "Unlicensed"),
+        1 => t!("已许可 / 已激活 (Licensed)", "Licensed"),
+        2 => t!("开箱宽限期 (OOB Grace)", "OOB Grace"),
+        3 => t!("宽限期已过 (OOT Grace)", "OOT Grace"),
+        4 => t!("非正版宽限期 (Non-Genuine Grace)", "Non-Genuine Grace"),
+        5 => t!("通知模式 / 未通过验证 (Notification)", "Notification"),
+        6 => t!("扩展宽限期 (Extended Grace)", "Extended Grace"),
+        other => tf!("未知状态 ({s})", "Unknown status ({s})", s = other),
+    }
+}
+
+fn dash(s: &str) -> &str {
+    if s.trim().is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
+fn fmt_app(a: &App) -> String {
+    format!("{} {} ({})", a.name, dash(&a.version), dash(&a.publisher))
+}
+
+fn is_office_app(a: &App) -> bool {
+    let n = a.name.to_ascii_lowercase();
+    let p = a.publisher.to_ascii_lowercase();
+    n.contains("microsoft office") || n.contains("microsoft 365") || n.starts_with("office ") || (p.starts_with("microsoft") && n.contains("office"))
+}
+
+fn is_adobe_app(a: &App) -> bool {
+    let n = a.name.to_ascii_lowercase();
+    let p = a.publisher.to_ascii_lowercase();
+    p.starts_with("adobe") || n.starts_with("adobe ")
+}
+
+fn is_autodesk_app(a: &App) -> bool {
+    let n = a.name.to_ascii_lowercase();
+    let p = a.publisher.to_ascii_lowercase();
+    p.starts_with("autodesk") || n.starts_with("autodesk ")
+}
+
+/// License compliance audit: lists installed Microsoft Office / Adobe / Autodesk products, reads
+/// whatever activation state Windows exposes (SPP WMI for Office) and advises how to verify or
+/// activate a genuine license. It never blocks or bypasses license verification.
+fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let apps = installed_apps();
+    let mut out: Vec<Finding> = Vec::new();
+    let mut any = false;
+
+    // ---------------------------------------------------------------- Microsoft Office
+    let office_products: Vec<String> = apps.iter().filter(|a| is_office_app(a)).map(fmt_app).collect();
+    let mut c2r: Vec<String> = Vec::new();
+    let mut office_installed = !office_products.is_empty();
+    for base in [r"SOFTWARE\Microsoft\Office\ClickToRun\Configuration", r"SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration"] {
+        let ids = reg::get_string_opt(Root::Lm, base, "ProductReleaseIds").unwrap_or_default();
+        let ver = reg::get_string_opt(Root::Lm, base, "VersionToReport").unwrap_or_default();
+        let platform = reg::get_string_opt(Root::Lm, base, "Platform").unwrap_or_default();
+        if !ids.trim().is_empty() || !ver.trim().is_empty() {
+            office_installed = true;
+            c2r.push(format!("ClickToRun: ProductReleaseIds={ids} | VersionToReport={ver} | Platform={platform}"));
+        }
+    }
+    if office_installed {
+        any = true;
+        let q = format!(
+            "SELECT Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey FROM SoftwareLicensingProduct WHERE ApplicationId='{OFFICE_APP_ID}' AND PartialProductKey IS NOT NULL"
+        );
+        let spp = ctx.wmi()?.query_lossy(&q);
+        let mut ev: Vec<String> = Vec::new();
+        ev.extend(c2r.iter().cloned());
+        ev.extend(office_products.iter().map(|s| format!("installed: {s}")));
+        let mut licensed = 0usize;
+        let mut bad: Vec<String> = Vec::new();
+        for r in &spp {
+            use crate::sys::wmi::RowExt;
+            let name = r.s("Name").unwrap_or_default();
+            let desc = r.s("Description").unwrap_or_default();
+            let st = r.u("LicenseStatus").unwrap_or(999) as u32;
+            let grace = r.u("GracePeriodRemaining").unwrap_or(0);
+            let line = format!("{name} | {desc} | LicenseStatus={st} ({}) | GracePeriodRemaining={grace} min", license_status_name(st));
+            if st == 1 {
+                licensed += 1;
+            } else {
+                bad.push(line.clone());
+            }
+            ev.push(line);
+        }
+        if !spp.is_empty() && bad.is_empty() {
+            let mut f = ctx.finding(
+                Severity::Info,
+                tf!(
+                    "Microsoft Office 许可状态正常（{n} 个已激活许可）",
+                    "Microsoft Office licensing is OK ({n} licensed record(s))",
+                    n = licensed
+                ),
+            );
+            f.detail = t!(
+                "本机检测到的 Office 许可记录均为“已许可 / 已激活”。请继续通过微软官方渠道获取更新与续订，并保留正版验证组件。",
+                "Every Office license record found locally is Licensed/activated. Keep updates and renewals through Microsoft's official channels and keep genuine-validation components enabled."
+            );
+            f.evidence = ev;
+            out.push(f);
+        } else if !spp.is_empty() {
+            let mut f = ctx.finding(
+                Severity::Medium,
+                tf!(
+                    "Microsoft Office 许可未激活或未通过验证（{n} 条异常）",
+                    "Microsoft Office is not activated or failed license validation ({n} abnormal)",
+                    n = bad.len()
+                ),
+            );
+            f.detail = t!(
+                "本机找到的 Office 许可处于未许可、宽限期或通知状态。未激活/未授权的 Office 可能缺少安全更新，且不受支持。",
+                "The Office license records on this PC are unlicensed, in a grace period or in notification state. Unactivated or unauthorised Office may miss security fixes and is unsupported."
+            );
+            f.evidence = ev;
+            f.advice = t!(
+                "打开任意 Office 应用 → 文件 → 账户 → 激活产品，使用已授权的微软账户登录或输入正版产品密钥；单位电脑请联系管理员。NetSafe 不提供绕过或屏蔽正版验证的功能。",
+                "Open any Office app → File → Account → Activate Product and sign in with a licensed Microsoft account or enter a genuine product key; on a work PC contact your administrator. NetSafe does not bypass or block license validation."
+            );
+            out.push(f);
+        } else {
+            let mut f = ctx.finding(
+                Severity::Info,
+                t!("已安装 Microsoft Office，但未读取到本地许可记录", "Microsoft Office is installed but no local license record was found"),
+            );
+            f.detail = t!(
+                "Office 可能通过 Microsoft 365 订阅账户登录激活（这类许可不会出现在本地 SPP 记录里），也可能尚未激活。",
+                "Office may be activated through a Microsoft 365 subscription sign-in (such licenses do not appear in local SPP records), or it may not be activated yet."
+            );
+            f.evidence = ev;
+            f.advice = t!(
+                "打开 Office → 文件 → 账户，查看“产品已激活”或订阅状态；未激活请使用正版授权激活。",
+                "Open Office → File → Account and check the activation/subscription status; activate with a genuine license if it is not activated."
+            );
+            out.push(f);
+        }
+    }
+
+    // ---------------------------------------------------------------- Adobe
+    let adobe: Vec<String> = apps.iter().filter(|a| is_adobe_app(a)).map(fmt_app).collect();
+    if !adobe.is_empty() {
+        any = true;
+        let services: Vec<String> = crate::sys::scm::query_all()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| {
+                let hay = format!("{} {}", s.name, s.display).to_ascii_lowercase();
+                hay.contains("adobe") && (hay.contains("genuine") || hay.contains("licens"))
+            })
+            .map(|s| format!("service {} ({}): start={} running={}", s.name, s.display, crate::sys::scm::start_name(s.start), s.running()))
+            .collect();
+        let mut f = ctx.finding(
+            Severity::Info,
+            tf!("检测到 Adobe 产品 {n} 个：请核对订阅/授权状态", "{n} Adobe product(s) detected: verify subscription/licensing", n = adobe.len()),
+        );
+        f.detail = t!(
+            "本机安装了 Adobe 产品。Adobe 的授权状态由桌面应用与账户管理，NetSafe 只列出安装项与正版验证组件，不读取你的账户信息。请通过 Adobe Creative Cloud 或管理员确认授权有效；破解版常携带木马且无法获得安全更新。",
+            "Adobe products are installed. Licensing is managed by Adobe's apps and your account; NetSafe only lists installed items and genuine-validation components and does not read your account. Confirm the license via Adobe Creative Cloud or your administrator; cracked copies often carry malware and get no security updates."
+        );
+        let mut ev = adobe;
+        if services.is_empty() {
+            ev.push("no Adobe genuine/licensing service found".into());
+        } else {
+            ev.extend(services);
+        }
+        f.evidence = ev;
+        f.advice = t!(
+            "打开 Creative Cloud 桌面应用 → 账户/计划 查看订阅状态；如未订阅请购买正版或改用免费替代品。建议保留 Adobe Genuine Service，不要用 hosts 或防火墙规则屏蔽正版检测。",
+            "Open the Creative Cloud desktop app → Account/Plan to check the subscription; subscribe or use a free alternative if unlicensed. Keep Adobe Genuine Service enabled rather than blocking license checks with hosts or firewall rules."
+        );
+        out.push(f);
+    }
+
+    // ---------------------------------------------------------------- Autodesk
+    let autodesk: Vec<String> = apps.iter().filter(|a| is_autodesk_app(a)).map(fmt_app).collect();
+    if !autodesk.is_empty() {
+        any = true;
+        let services: Vec<String> = crate::sys::scm::query_all()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| {
+                let hay = format!("{} {}", s.name, s.display).to_ascii_lowercase();
+                hay.contains("autodesk") && hay.contains("licens")
+            })
+            .map(|s| format!("service {} ({}): start={} running={}", s.name, s.display, crate::sys::scm::start_name(s.start), s.running()))
+            .collect();
+        let mut f = ctx.finding(
+            Severity::Info,
+            tf!("检测到 Autodesk 产品 {n} 个：请核对授权状态", "{n} Autodesk product(s) detected: verify licensing", n = autodesk.len()),
+        );
+        f.detail = t!(
+            "本机安装了 Autodesk 产品，其许可由 Autodesk Desktop Licensing Service 与 Autodesk Account 管理。NetSafe 只列出安装项与许可服务状态；请确认订阅/维护计划有效，以持续获得安全更新。",
+            "Autodesk products are installed; licensing is managed by the Autodesk Desktop Licensing Service and your Autodesk Account. NetSafe only lists installed items and licensing service state; confirm the subscription/maintenance plan for security updates."
+        );
+        let mut ev = autodesk;
+        if services.is_empty() {
+            ev.push("no Autodesk licensing service found".into());
+        } else {
+            ev.extend(services);
+        }
+        f.evidence = ev;
+        f.advice = t!(
+            "在产品“帮助 → 关于/管理许可”或 Autodesk Account 中核对授权；如未授权请购买正版或改用免费替代品，并保持 Autodesk Desktop Licensing Service 正常运行（不要屏蔽许可验证）。",
+            "Check licensing under Help → About / Manage License or in your Autodesk Account; subscribe or use a free alternative if unlicensed, and keep the Autodesk Desktop Licensing Service running (do not block license validation)."
+        );
+        out.push(f);
+    }
+
+    if !any {
+        return Ok(vec![ctx.ok(t!("未检测到 Microsoft Office / Adobe / Autodesk 产品", "No Microsoft Office / Adobe / Autodesk product was detected"))]);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn license_status_labels() {
+        let zh = crate::i18n::zh();
+        assert!(license_status_name(1).contains(if zh { "已许可" } else { "Licensed" }));
+        assert!(license_status_name(5).contains(if zh { "通知" } else { "Notification" }));
+        assert!(license_status_name(99).contains("99"));
+        assert!(license_status_name(0).contains(if zh { "未许可" } else { "Unlicensed" }));
+    }
+
+    #[test]
+    fn vendor_matching() {
+        let mk = |name: &str, publisher: &str| App { name: name.into(), version: "1".into(), publisher: publisher.into(), location: String::new() };
+        assert!(is_office_app(&mk("Microsoft Office Professional Plus 2021", "Microsoft Corporation")));
+        assert!(is_office_app(&mk("Microsoft 365 Apps for enterprise - en-us", "Microsoft Corporation")));
+        assert!(!is_office_app(&mk("WPS Office", "Kingsoft")));
+        assert!(is_adobe_app(&mk("Adobe Acrobat DC", "Adobe Inc.")));
+        assert!(!is_adobe_app(&mk("Reader", "Somebody")));
+        assert!(is_autodesk_app(&mk("AutoCAD 2024 - English", "Autodesk")));
+        assert!(is_autodesk_app(&mk("Autodesk 3ds Max 2024", "Autodesk, Inc.")));
+        assert!(!is_autodesk_app(&mk("Blender", "Blender Foundation")));
+    }
 }

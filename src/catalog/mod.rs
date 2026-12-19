@@ -7,6 +7,7 @@ pub mod audit_policy;
 pub mod fw_rules;
 pub mod os_release;
 pub mod patterns;
+pub mod ports;
 pub mod remote_tools;
 pub mod sensitive;
 pub mod software;

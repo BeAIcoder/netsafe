@@ -435,7 +435,7 @@ pub fn render(report: &ScanReport) -> String {
 
     // ---------- domain cards
     h.push_str("<div class=\"domains-title\"><h2>");
-    h.push_str(&esc(if zh { "12 个检查域" } else { "Twelve domains" }));
+    h.push_str(&esc(&tf!("{n} 个检查域", "{n} domains", n = Domain::ALL.len())));
     h.push_str("</h2><span class=\"h-sub\">");
     h.push_str(&esc(if zh { "点击卡片跳转到该域的发现" } else { "Click a card to jump to its findings" }));
     h.push_str("</span></div>\n<nav class=\"grid-dom\" aria-label=\"");
@@ -610,11 +610,11 @@ pub fn render(report: &ScanReport) -> String {
         h.push_str("</span>");
     }
     h.push_str("</div><div>");
-    h.push_str(&esc(if zh {
-        "评分口径：每个检查域满分 100，出现严重 / 高危 / 中危 / 低危分别扣 25 / 12 / 5 / 1 分，总分取 12 个域的平均分。本工具只做只读检查与可回滚的加固，不能替代 EDR；无签名不等于恶意，需要人工认领。"
-    } else {
-        "Scoring: every domain starts at 100 and loses 25 / 12 / 5 / 1 points for critical / high / medium / low findings present (once per level); the total is the mean over the twelve domains. NetSafe performs read-only checks and reversible hardening only and is not a replacement for EDR; unsigned is not the same as malicious."
-    }));
+    h.push_str(&esc(&tf!(
+        "评分口径：每个检查域满分 100，出现严重 / 高危 / 中危 / 低危分别扣 25 / 12 / 5 / 1 分，总分取 {n} 个域的平均分。本工具只做只读检查与可回滚的加固，不能替代 EDR；无签名不等于恶意，需要人工认领。",
+        "Scoring: every domain starts at 100 and loses 25 / 12 / 5 / 1 points for critical / high / medium / low findings present (once per level); the total is the mean over the {n} domains. NetSafe performs read-only checks and reversible hardening only and is not a replacement for EDR; unsigned is not the same as malicious.",
+        n = Domain::ALL.len()
+    )));
     h.push_str("</div><div>");
     h.push_str(&esc(&tf!("NetSafe v{v} · {run} · 报告生成于 {t}", "NetSafe v{v} · {run} · report rendered {t}", v = m.tool_version, run = m.run_id, t = m.finished)));
     h.push_str("</div></footer>\n</main>\n<script>");

@@ -338,6 +338,58 @@ fn firewall_remote_tools(c: &mut FixCtx) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// High-risk ports & discovery protocols (see catalog::ports + docs/开发计划.md)
+// ---------------------------------------------------------------------------------------------
+
+/// Adds explicit inbound block rules (TCP and UDP) for the high-risk port catalog. Explicit block
+/// rules take precedence over allow rules in Windows Firewall. Every rule is journaled before it
+/// is created so `undo` removes exactly what was added.
+fn block_highrisk_ports(c: &mut FixCtx, all_profiles: bool) -> Result<()> {
+    use crate::catalog::ports;
+    let names = ports::rule_names(all_profiles);
+    let profiles = if all_profiles { ALL_PROFILES } else { PROFILE_PUBLIC };
+    let scope = if all_profiles { "Domain, Private and Public" } else { "Public" };
+    for (i, proto) in ["TCP", "UDP"].iter().enumerate() {
+        let list = ports::shield_port_list(proto);
+        if list.is_empty() {
+            continue;
+        }
+        let protocol = if *proto == "TCP" { 6 } else { 17 };
+        let desc = format!(
+            "NetSafe: block inbound high-risk ports on {scope} (worm/trojan/remote-admin ports; sources: CISA KEV, CISA #StopRansomware Guide, Microsoft KB832017). Remove with 'NetSafe undo' or Windows Firewall."
+        );
+        c.fw_block_rule(names[i], &desc, protocol, &list, profiles)?;
+    }
+    Ok(())
+}
+
+fn block_highrisk_ports_public(c: &mut FixCtx) -> Result<()> {
+    block_highrisk_ports(c, false)
+}
+
+fn block_highrisk_ports_all(c: &mut FixCtx) -> Result<()> {
+    block_highrisk_ports(c, true)
+}
+
+fn discovery_services_off(c: &mut FixCtx) -> Result<()> {
+    for name in ["FDResPub", "fdPHost", "SSDPSRV", "upnphost"] {
+        if let Ok(s) = scm::query(name) {
+            if s.running() {
+                c.stop_service_if_running(name);
+            }
+            if s.start != scm::DISABLED {
+                c.set_service_start(name, scm::DISABLED)?;
+            }
+        } else {
+            c.log(format!("service {name}: not installed, skipped"));
+        }
+    }
+    // mDNS responder of the DNS Client service (absent or non-zero means enabled)
+    c.set_u32(Root::Lm, r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters", "EnableMDNS", 0)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
 // Accounts, logon, screen
 // ---------------------------------------------------------------------------------------------
 
@@ -603,6 +655,9 @@ pub const FIXES: &[FixDef] = &[
     FixDef { id: "name_resolution_harden", group: Group::Recommended, title: || t!("禁用 LLMNR 多播与 NetBIOS over TCP/IP", "Disable LLMNR multicast and NetBIOS over TCP/IP"), run: name_resolution_harden },
     FixDef { id: "hvci_on", group: Group::Confirm, title: || t!("开启内存完整性 (HVCI)，需重启", "Turn on memory integrity (HVCI), needs a reboot"), run: hvci_on },
     FixDef { id: "firewall_remote_tools", group: Group::Confirm, title: || t!("禁用远控软件的入站放行规则（会影响 ToDesk/向日葵等被外部连入）", "Disable inbound allow rules of remote-control software (affects ToDesk/Sunlogin being reached from outside)"), run: firewall_remote_tools },
+    FixDef { id: "block_highrisk_ports_public", group: Group::Confirm, title: || t!("在“公用”网络阻止高危端口入站（含 445/139/135/3389 等；可能影响公用网络下的局域网共享）", "Block high-risk inbound ports on Public networks (445/139/135/3389 ...; may affect LAN sharing on public networks)"), run: block_highrisk_ports_public },
+    FixDef { id: "block_highrisk_ports_all", group: Group::Confirm, title: || t!("在全部网络（域/专用/公用）阻止高危端口入站（影响局域网共享、打印、远程管理）", "Block high-risk inbound ports on all profiles (affects LAN sharing, printing, remote administration)"), run: block_highrisk_ports_all },
+    FixDef { id: "discovery_services_off", group: Group::Confirm, title: || t!("停止并禁用发现协议服务（SSDP/UPnP/WS-Discovery）并关闭 mDNS", "Stop and disable discovery services (SSDP/UPnP/WS-Discovery) and turn off mDNS"), run: discovery_services_off },
     FixDef { id: "smb_signing", group: Group::Confirm, title: || t!("强制 SMB 签名并拒绝不安全的来宾登录", "Require SMB signing and refuse insecure guest logons"), run: smb_signing },
     FixDef { id: "smb_no_guest", group: Group::Confirm, title: || t!("禁用来宾/匿名访问并收紧 NTLM（会影响局域网共享访问方式）", "Disable guest/anonymous access and tighten NTLM (affects LAN share access)"), run: smb_no_guest },
     FixDef { id: "smb1_remove", group: Group::Confirm, title: || t!("移除 SMBv1 协议（需重启）", "Remove SMBv1 (needs a reboot)"), run: smb1_remove },

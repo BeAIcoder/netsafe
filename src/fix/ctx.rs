@@ -22,6 +22,8 @@ pub enum UndoOp {
     Reg { snap: RegSnapshot },
     ServiceStart { name: String, old: u32 },
     FirewallRule { change: RuleChange },
+    /// A firewall rule created by NetSafe (block rule); undo removes it by display name.
+    FwRuleRemove { name: String },
     FwProfile { profile: i32, old_enabled: bool, old_blocked: bool, what: String },
     FileAcl { path: String, old_sddl: String, protected: bool },
     Audit { old: Vec<(String, u32)> },
@@ -322,6 +324,68 @@ impl FixCtx {
         Ok(true)
     }
 
+    /// Ensures an inbound block rule owned by NetSafe exists. The undo entry (remove by name) is
+    /// journaled before the rule is added so a failed or interrupted run can still be rolled back.
+    pub fn fw_block_rule(&mut self, name: &str, description: &str, protocol: i32, local_ports: &str, profiles: i32) -> Result<bool> {
+        let group = crate::catalog::ports::RULE_GROUP;
+        {
+            let fw = self.fw()?;
+            let existing = fw.find_named(name)?;
+            if !existing.is_empty() {
+                let r = &existing[0];
+                let same = existing.len() == 1
+                    && r.group == group
+                    && r.protocol == protocol
+                    && r.local_ports == local_ports
+                    && r.profiles == profiles
+                    && r.inbound
+                    && r.enabled
+                    && !r.allow
+                    && r.app.is_empty()
+                    && r.remote_is_any();
+                if same {
+                    return Ok(false);
+                }
+                bail!(
+                    "firewall rule {name:?} already exists with different settings (group={:?}, proto={}, ports={:?}, profiles={}, enabled={}, allow={}); remove or rename it first",
+                    r.group, r.protocol, r.local_ports, r.profiles, r.enabled, r.allow
+                );
+            }
+        }
+        let proto_txt = match protocol {
+            6 => "TCP",
+            17 => "UDP",
+            _ => "?",
+        };
+        let mut prof_txt = Vec::new();
+        if profiles & crate::sys::fw::PROFILE_DOMAIN != 0 {
+            prof_txt.push("Domain");
+        }
+        if profiles & crate::sys::fw::PROFILE_PRIVATE != 0 {
+            prof_txt.push("Private");
+        }
+        if profiles & crate::sys::fw::PROFILE_PUBLIC != 0 {
+            prof_txt.push("Public");
+        }
+        self.plan(format!(
+            "firewall BLOCK rule {name:?}: inbound {proto_txt} local ports {local_ports} on profiles {} (group {group})",
+            prof_txt.join(",")
+        ));
+        if self.dry {
+            return Ok(true);
+        }
+        self.record(UndoOp::FwRuleRemove { name: name.to_string() })?;
+        let added = {
+            let fw = self.fw()?;
+            fw.ensure_block_rule(name, description, group, protocol, local_ports, profiles)?
+        };
+        if !added {
+            return Ok(false);
+        }
+        self.changed += 1;
+        Ok(true)
+    }
+
     /// Ensures a firewall profile is enabled and blocks inbound by default.
     pub fn fw_profile(&mut self, p: i32, label: &str) -> Result<bool> {
         let enabled = self.fw()?.firewall_enabled(p)?;
@@ -576,6 +640,15 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
             Ok(format!("service {name}: start type back to {}", scm::start_name(*old)))
         }
         UndoOp::FirewallRule { change } => get_fw(fw)?.restore_change(change),
+        UndoOp::FwRuleRemove { name } => {
+            let f = get_fw(fw)?;
+            let n = f.remove_rule_named(name)?;
+            Ok(if n == 0 {
+                format!("firewall rule {name:?}: already absent")
+            } else {
+                format!("firewall rule {name:?}: removed ({n})")
+            })
+        }
         UndoOp::FwProfile { profile, old_enabled, old_blocked, what } => {
             let f = get_fw(fw)?;
             f.set_profile_enabled(*profile, *old_enabled)?;
@@ -644,5 +717,83 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
             Ok(format!("local user {name}: flags back to 0x{old_flags:X}"))
         }
         UndoOp::Note { text } => Ok(format!("note: {text}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct RuleGuard(String);
+    impl Drop for RuleGuard {
+        fn drop(&mut self) {
+            crate::sys::com::init_thread();
+            if let Ok(fw) = Fw::open() {
+                let _ = fw.remove_rule_named(&self.0);
+            }
+        }
+    }
+
+    /// Creates a harmless block rule on TCP 65000 (Public profile) through the same FixCtx path
+    /// the real fixes use, checks read-back and idempotence, then replays the journal to undo it.
+    /// Uses a test-only rule name and a high port, so real traffic / real ports are untouched.
+    #[test]
+    fn fw_block_rule_journal_roundtrip() {
+        if !crate::sys::sysinfo::is_elevated() {
+            eprintln!("skipped: needs elevation to change firewall rules");
+            return;
+        }
+        crate::sys::com::init_thread();
+        let name = format!("NetSafe Test Block Rule (unit test {})", std::process::id());
+        let _guard = RuleGuard(name.clone());
+        let fw = Fw::open().expect("firewall policy");
+        let _ = fw.remove_rule_named(&name);
+
+        // dry-run must not create anything
+        let dry_dir = std::env::temp_dir().join(format!("netsafe-test-dry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dry_dir);
+        {
+            let mut c = FixCtx::new(true, &dry_dir).expect("dry ctx");
+            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("dry plan"), true);
+            assert!(fw.find_named(&name).expect("rules").is_empty(), "dry-run must not add a rule");
+        }
+
+        let dir = std::env::temp_dir().join(format!("netsafe-test-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let mut c = FixCtx::new(false, &dir).expect("ctx");
+            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("add rule"), true);
+            assert_eq!(c.changed, 1);
+            let found = fw.find_named(&name).expect("rules");
+            assert_eq!(found.len(), 1, "rule should exist after add");
+            assert!(found[0].inbound && found[0].enabled && !found[0].allow);
+            assert_eq!(found[0].protocol, 6);
+            assert_eq!(found[0].local_ports, "65000");
+            assert_eq!(found[0].profiles, crate::sys::fw::PROFILE_PUBLIC);
+            assert_eq!(found[0].group, crate::catalog::ports::RULE_GROUP);
+            // the created rule must count as global (port-wide) protection for its port
+            assert!(crate::checks::ports::block_rule_protects(&found[0], "TCP", 65000));
+            assert!(!crate::checks::ports::block_rule_protects(&found[0], "UDP", 65000));
+            // second call on the same state: idempotent, nothing new
+            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("idempotent"), false);
+            assert_eq!(c.changed, 1);
+        }
+
+        // replay the journal in reverse (what `undo` does)
+        let text = std::fs::read_to_string(dir.join("journal.jsonl")).expect("journal");
+        let ops: Vec<UndoOp> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<UndoOp>(l).expect("parse undo op")).collect();
+        assert_eq!(ops.len(), 1);
+        let mut fw_opt = Some(Fw::open().expect("policy"));
+        for op in ops.iter().rev() {
+            let msg = apply_undo_op(op, &dir, &mut fw_opt).expect("undo op");
+            assert!(msg.contains(&name), "{msg}");
+        }
+        assert!(fw.find_named(&name).expect("rules").is_empty(), "rule should be gone after undo");
+        // undo again: already absent -> still Ok (idempotent)
+        let msg = apply_undo_op(&ops[0], &dir, &mut fw_opt).expect("undo again");
+        assert!(msg.contains("already absent"), "{msg}");
+
+        let _ = std::fs::remove_dir_all(&dry_dir);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

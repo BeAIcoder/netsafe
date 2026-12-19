@@ -358,6 +358,7 @@ pub fn op_name(op: &UndoOp) -> &'static str {
         UndoOp::Reg { .. } => "registry",
         UndoOp::ServiceStart { .. } => "service start",
         UndoOp::FirewallRule { .. } => "firewall rule",
+        UndoOp::FwRuleRemove { .. } => "firewall block rule",
         UndoOp::FwProfile { .. } => "firewall profile",
         UndoOp::FileAcl { .. } => "file ACL",
         UndoOp::Audit { .. } => "audit policy",

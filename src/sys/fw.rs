@@ -5,7 +5,7 @@
 //! and one Private+Public twin for the same echo-request rule). Mutating through the enumerated
 //! object and journaling a selector + the new state lets undo find exactly the rule that was
 //! changed.
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use windows::core::{BSTR, GUID, Interface};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::NetworkManagement::WindowsFirewall::{
@@ -18,6 +18,8 @@ use windows::Win32::System::Variant::VARIANT;
 
 // CLSID_NetFwPolicy2
 const CLSID_POLICY2: GUID = GUID::from_u128(0xE2B3C97F_6AE1_41AC_817A_F6F92166D7DD);
+// CLSID_NetFwRule (the rule object passed to INetFwRules::Add)
+const CLSID_RULE: GUID = GUID::from_u128(0x2C5BC43E_3369_4C33_AB0C_BE9469677AF4);
 
 /// Profile bit values as used in `Profiles`.
 pub const PROFILE_DOMAIN: i32 = 1;
@@ -192,7 +194,8 @@ fn rule_state(r: &INetFwRule) -> RuleState {
 }
 
 fn set_enabled_obj(r: &INetFwRule, on: bool) -> Result<()> {
-    unsafe { r.SetEnabled(VARIANT_BOOL(on as i16)) }.map_err(|e| anyhow!("SetEnabled: {e}"))
+    // Firewall COM treats only VARIANT_TRUE (-1) as true; 1 is stored as false.
+    unsafe { r.SetEnabled(VARIANT_BOOL(if on { -1 } else { 0 })) }.map_err(|e| anyhow!("SetEnabled: {e}"))
 }
 fn set_profiles_obj(r: &INetFwRule, profiles: i32) -> Result<()> {
     unsafe { r.SetProfiles(profiles) }.map_err(|e| anyhow!("SetProfiles: {e}"))
@@ -266,6 +269,85 @@ impl Fw {
     /// Rule objects whose selector matches (used by undo).
     pub fn find_objects(&self, sel: &RuleSelector) -> Result<Vec<(FwRule, INetFwRule)>> {
         Ok(self.rules_obj()?.into_iter().filter(|(r, _)| sel.matches(r)).collect())
+    }
+
+    /// All rules (enabled or not) with exactly this display name.
+    pub fn find_named(&self, name: &str) -> Result<Vec<FwRule>> {
+        Ok(self.rules()?.into_iter().filter(|r| r.name == name).collect())
+    }
+
+    /// Creates an inbound block rule if it does not exist yet. Returns `true` when the rule was
+    /// added, `false` when an identical rule already exists. A rule with the same name but
+    /// different settings is never overwritten: that returns an error instead.
+    pub fn ensure_block_rule(&self, name: &str, description: &str, group: &str, protocol: i32, local_ports: &str, profiles: i32) -> Result<bool> {
+        let exists = |r: &FwRule| -> bool {
+            r.name == name
+                && r.group == group
+                && r.protocol == protocol
+                && r.local_ports == local_ports
+                && r.profiles == profiles
+                && r.inbound
+                && r.enabled
+                && !r.allow
+                && r.app.is_empty()
+                && r.service.is_empty()
+                && r.remote_is_any()
+        };
+        let existing = self.find_named(name)?;
+        if !existing.is_empty() {
+            if existing.iter().all(exists) {
+                return Ok(false);
+            }
+            let r = &existing[0];
+            bail!(
+                "firewall rule {:?} already exists with different settings (group={:?}, proto={}, ports={:?}, profiles={}, enabled={}, allow={}); remove or rename it first",
+                name, r.group, r.protocol, r.local_ports, r.profiles, r.enabled, r.allow
+            );
+        }
+        let rule: INetFwRule = unsafe { CoCreateInstance(&CLSID_RULE, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|e| anyhow!("create firewall rule object: {e}"))?;
+        unsafe {
+            rule.SetName(&BSTR::from(name))?;
+            rule.SetDescription(&BSTR::from(description))?;
+            rule.SetGrouping(&BSTR::from(group))?;
+            rule.SetDirection(NET_FW_RULE_DIR_IN)?;
+            rule.SetAction(NET_FW_ACTION_BLOCK)?;
+            rule.SetEnabled(VARIANT_BOOL(-1))?;
+            rule.SetProfiles(profiles)?;
+            rule.SetProtocol(protocol)?;
+            rule.SetLocalPorts(&BSTR::from(local_ports))?;
+            rule.SetRemoteAddresses(&BSTR::from("*"))?;
+        }
+        let rules = unsafe { self.policy.Rules() }.map_err(|e| anyhow!("Rules: {e}"))?;
+        unsafe { rules.Add(&rule) }.map_err(|e| anyhow!("add firewall rule {name:?}: {e}"))?;
+        let after = self.find_named(name)?;
+        if after.len() != 1 || !exists(&after[0]) {
+            bail!("firewall rule {name:?}: read-back after Add does not match ({:?})", after.first().map(|r| (r.group.clone(), r.protocol, r.local_ports.clone(), r.profiles, r.enabled, r.allow)));
+        }
+        Ok(true)
+    }
+
+    /// Removes every rule with this display name. Returns how many rules were removed (`0` when
+    /// none existed, which makes undo idempotent).
+    pub fn remove_rule_named(&self, name: &str) -> Result<usize> {
+        let existing = self.find_named(name)?;
+        if existing.is_empty() {
+            return Ok(0);
+        }
+        let n = existing.len();
+        let rules = unsafe { self.policy.Rules() }.map_err(|e| anyhow!("Rules: {e}"))?;
+        // Remove takes the rule name; repeat in case explorer duplicated same-named rules.
+        for _ in 0..n + 2 {
+            if self.find_named(name)?.is_empty() {
+                break;
+            }
+            unsafe { rules.Remove(&BSTR::from(name)) }.map_err(|e| anyhow!("remove firewall rule {name:?}: {e}"))?;
+        }
+        let left = self.find_named(name)?.len();
+        if left != 0 {
+            bail!("firewall rule {name:?}: {left} rule(s) still present after Remove");
+        }
+        Ok(n)
     }
 
     pub fn set_profile_enabled(&self, p: i32, on: bool) -> Result<()> {

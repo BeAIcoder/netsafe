@@ -392,7 +392,7 @@ impl App {
             if !self.busy {
                 ui.add_space(24.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(t!("点击“开始体检”检查本机的 12 个安全域、60 多项检查点。", "Click 'Start scan' to check 12 security domains and 60+ checks on this PC.")).weak());
+                    ui.label(RichText::new(tf!("点击“开始体检”检查本机的 {d} 个安全域、{n} 项检查点。", "Click 'Start scan' to check {d} security domains and {n} checks on this PC.", d = crate::model::Domain::ALL.len(), n = crate::checks::all().len())).weak());
                     ui.label(RichText::new(t!("体检是只读的：不会改动系统。需要管理员权限的项目在提权后自动生效。", "A scan is read-only: nothing is changed. Items needing administrator rights work because the tool is elevated.")).weak().small());
                 });
             }

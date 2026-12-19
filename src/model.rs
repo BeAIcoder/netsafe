@@ -9,6 +9,7 @@ pub enum Domain {
     Defender,
     Patches,
     Firewall,
+    Ports,
     Smb,
     Remote,
     Accounts,
@@ -21,10 +22,11 @@ pub enum Domain {
 }
 
 impl Domain {
-    pub const ALL: [Domain; 12] = [
+    pub const ALL: [Domain; 13] = [
         Domain::Defender,
         Domain::Patches,
         Domain::Firewall,
+        Domain::Ports,
         Domain::Smb,
         Domain::Remote,
         Domain::Accounts,
@@ -41,6 +43,7 @@ impl Domain {
             Domain::Defender => "defender",
             Domain::Patches => "patches",
             Domain::Firewall => "firewall",
+            Domain::Ports => "ports",
             Domain::Smb => "smb",
             Domain::Remote => "remote",
             Domain::Accounts => "accounts",
@@ -58,6 +61,7 @@ impl Domain {
             Domain::Defender => t!("杀毒与防护", "Antivirus & protection"),
             Domain::Patches => t!("系统补丁与更新", "Patches & updates"),
             Domain::Firewall => t!("防火墙", "Firewall"),
+            Domain::Ports => t!("端口与协议防护", "Ports & protocol protection"),
             Domain::Smb => t!("SMB 与局域网共享", "SMB & LAN shares"),
             Domain::Remote => t!("远程访问", "Remote access"),
             Domain::Accounts => t!("账户与安全策略", "Accounts & policy"),
