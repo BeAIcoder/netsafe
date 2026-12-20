@@ -353,6 +353,10 @@ fn policy(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         if excl.len() > 20 {
             f.evidence.push(format!("... (+{} more)", excl.len() - 20));
         }
+        f.advice = t!(
+            "逐条核对排除项：只保留你本人或可信软件添加的路径；不认识的排除项请在“Windows 安全中心 → 病毒和威胁防护 → 管理设置 → 排除项”中移除，然后运行一次完整扫描。",
+            "Check every exclusion: keep only paths added by you or trusted software; remove unknown ones in Windows Security -> Virus & threat protection -> Manage settings -> Exclusions, then run a full scan."
+        );
         out.push(f);
     }
     Ok(out)

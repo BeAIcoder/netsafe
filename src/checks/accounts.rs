@@ -110,6 +110,10 @@ fn local_accounts(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 let mut f = ctx.finding(Severity::Low, tf!("账户 {} 带有“不需要密码”标志（UF_PASSWD_NOTREQD）", "Account {} carries the 'password not required' flag (UF_PASSWD_NOTREQD)", u.name));
                 f.detail = t!("带这个标志的账户不受密码策略约束（可以改成空密码而不被最短长度/复杂度拦下）。Windows 新建的本地账户有时会默认带上它，请确认该账户确实设置了强密码，并可用 net user <账户> /passwordreq:yes 取消标志。", "Accounts with this flag are exempt from the password policy (they can be changed to an empty password without hitting length or complexity rules). Windows sometimes sets it on newly created local accounts; confirm the account has a strong password and clear the flag with 'net user <name> /passwordreq:yes'.");
                 f.evidence = vec![format!("{} flags = 0x{:X}", u.name, u.flags)];
+                f.advice = t!(
+                    "以管理员身份运行 `net user <账户> /passwordreq:yes` 取消该标志，并确认账户设置了 12 位以上强密码；不再使用的账户请禁用或删除。",
+                    "Run `net user <name> /passwordreq:yes` as administrator to clear the flag and make sure the account has a strong password (12+ chars); disable or delete accounts you no longer use."
+                );
                 anomalies.push(f);
             }
         }

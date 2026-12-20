@@ -104,6 +104,10 @@ fn assess_items(ctx: &Ctx, items: Vec<AutoItem>, wc: &mut WriteChecker) -> (Vec<
         if !std::path::Path::new(&prog).is_file() {
             let mut f = ctx.finding(Severity::Low, tf!("自启动项指向不存在的程序：{}", "Autostart entry points to a missing program: {}", it.name));
             f.evidence = vec![format!("{} \\ {} = {}", it.location, it.name, cmd_disp)];
+            f.advice = t!(
+                "多为已卸载软件残留的失效项：在任务管理器 → 启动应用 中禁用它，或删除对应的注册表 Run 值；若你不认识这个名称，先用 Defender 完整扫描确认没有恶意程序借用该名称。",
+                "Usually a stale entry left by uninstalled software: disable it in Task Manager -> Startup apps or delete the Run value in the registry. If you do not recognise the name, run a Defender full scan first in case malware is reusing it."
+            );
             risky.push(f);
             continue;
         }
@@ -119,6 +123,10 @@ fn assess_items(ctx: &Ctx, items: Vec<AutoItem>, wc: &mut WriteChecker) -> (Vec<
             let mut f = ctx.finding(Severity::Low, tf!("自启动项位于用户可写目录：{}", "Autostart entry in a user-writable directory: {}", it.name));
             f.detail = t!("程序有有效签名，但放在普通用户可写的位置（AppData/Temp 或用户有写权限的目录）。任何以你身份运行的程序都能替换它，下次登录就会执行替换后的内容；常见于 Electron/浏览器类软件，请确认是你安装的。", "The program is validly signed but sits where ordinary users can write (AppData/Temp or a user-writable directory). Anything running as you can replace it and it runs at next logon; common for Electron/browser software, so confirm you installed it.");
             f.evidence = vec![format!("{} \\ {} = {}", it.location, it.name, cmd_disp), format!("program: {prog} | signer: {} ({})", sig.signer, sig.company)];
+            f.advice = t!(
+                "确认该软件是你安装的且需要开机自启；不需要就在 任务管理器 → 启动应用 中禁用。若软件支持，将其更新/迁移到 Program Files 或关闭其自启动以减少被替换的风险。",
+                "Confirm the software is yours and needs to autostart; if not, disable it in Task Manager -> Startup apps. Where the software supports it, update/move it under Program Files or turn off its autostart to reduce replacement risk."
+            );
             risky.push(f);
         } else {
             benign.push(format!("{} \\ {} = {} → {} ({}, {})", it.location, it.name, cmd_disp, prog, sig.signer, if sig.company.is_empty() { "-" } else { &sig.company }));
@@ -574,6 +582,10 @@ fn scheduled_tasks(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             let mut f = ctx.finding(Severity::Low, tf!("隐藏的计划任务：{}", "Hidden scheduled task: {}", task.path));
             f.detail = t!("任务被标记为“隐藏”，在任务计划程序的列表里默认不可见。第三方软件很少这样做。", "The task is marked Hidden so the Task Scheduler console hides it by default. Third-party software rarely does this.");
             f.evidence = vec![format!("author: {} | user: {} | command: {}", task.author, task.user, task.actions.iter().map(task_action_text).collect::<Vec<_>>().join(" ; "))];
+            f.advice = t!(
+                "在“任务计划程序”中查看该任务的作者与操作：若确认是 Google 更新等可信软件的隐藏任务可保留；不认识或操作可疑时请禁用/删除该任务，并运行 Defender 完整/离线扫描。",
+                "In Task Scheduler review the task's author and actions: keep it if it is a hidden task of trusted software such as Google Updater; if you do not recognise it or the action is suspicious, disable/delete it and run a Defender full/offline scan."
+            );
             findings.push(f);
             flagged_tasks.insert(task.path.clone());
             continue;

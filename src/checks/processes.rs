@@ -106,7 +106,23 @@ fn proc_cmdline(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let me = std::process::id();
     let mut out = Vec::new();
     for p in &procs {
-        if p.pid == me || p.cmdline.is_empty() {
+        if p.pid == me {
+            continue;
+        }
+        let name_lower = p.name.to_ascii_lowercase();
+        if let Some(rat) = crate::catalog::patterns::rat_name(&name_lower) {
+            let mut f = ctx.finding(Severity::High, tf!("进程名匹配已知远控木马/窃密家族：{} (PID {})", "Process name matches a known RAT / stealer family: {} (PID {})", p.name, p.pid));
+            f.detail = t!("该进程名与已知的远控木马或信息窃取家族（如 Nanocore、Remcos、AgentTesla 等）特征匹配。恶意软件也可能伪装或随机改名，请结合文件路径、签名与命令行核实。", "This process name matches a known remote-access trojan or stealer family (Nanocore, Remcos, AgentTesla ...). Malware may also rename itself, so verify with the path, signature and command line.");
+            f.evidence = vec![
+                format!("process: {} (pid {}) | matched family keyword: {rat}", p.name, p.pid),
+                format!("path: {}", if p.path.is_empty() { "(protected)" } else { p.path.as_str() }),
+                format!("cmdline: {}", truncate(&p.cmdline, 260)),
+            ];
+            f.advice = t!("先断开网络，结束该进程，用 Windows Defender 离线/完整扫描；检查自启动项、计划任务与账户变化，并修改常用密码。若确认是误报（例如安全分析工具），请核对来源。", "Disconnect from the network, end the process, run a Windows Defender offline/full scan, review autoruns, scheduled tasks and accounts, and change passwords. If it is a false positive (e.g. a security analysis tool), verify its origin.");
+            out.push(f);
+            continue;
+        }
+        if p.cmdline.is_empty() {
             continue;
         }
         let lower = p.cmdline.to_ascii_lowercase();

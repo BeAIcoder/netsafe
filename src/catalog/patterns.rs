@@ -88,7 +88,34 @@ const STRONG_PAIRS: &[(&str, &str, &str)] = &[
     ("net localgroup administrators", "/add", "add account to Administrators"),
     ("schtasks", "/ru system", "scheduled task as SYSTEM"),
     ("wmic", "/node:", "remote WMI execution"),
+    ("cmstp", "/s", "cmstp INF execution / UAC bypass"),
 ];
+
+/// Process-name fragments of well-known remote-access trojans / stealers (families also covered
+/// by popular HIPS rule packs such as Huorong-ATP-Rules: Nanocore, Remcos, NetStealer, AgentTesla
+/// ...). A hit is a strong signal that needs verification, not proof on its own.
+pub const RAT_NAMES: &[&str] = &[
+    "nanocore",
+    "remcos",
+    "njrat",
+    "quasarrat",
+    "darkcomet",
+    "asyncrat",
+    "venomrat",
+    "netwire",
+    "orcusrat",
+    "bladabindi",
+    "adwind",
+    "formbook",
+    "agenttesla",
+    "lokibot",
+];
+
+/// Returns the matched family keyword when `lower` (a lower-cased process name or command line)
+/// contains one of `RAT_NAMES`.
+pub fn rat_name(lower: &str) -> Option<&'static str> {
+    RAT_NAMES.iter().find(|n| lower.contains(**n)).copied()
+}
 
 /// Fragments that only count as suspicious together with a script host / PowerShell.
 const SCRIPT_HOSTS: &[&str] = &["powershell", "pwsh", "cmd.exe", "cmd /c", "wscript", "cscript", "mshta", "rundll32", "regsvr32"];
@@ -214,5 +241,13 @@ mod tests {
         let wmic = "wmic /node:10.0.0.5 process call create calc".to_ascii_lowercase();
         let h = suspicious_hits(&wmic);
         assert!(h.iter().any(|x| x.strong && x.label.contains("remote WMI")), "{h:?}");
+        let cmstp = "cmstp.exe /s c:\\users\\public\\a.inf".to_ascii_lowercase();
+        assert!(suspicious_hits(&cmstp).iter().any(|x| x.strong && x.label.contains("cmstp")));
+        assert!(suspicious_hits("cmstp.exe /ini c:\\x\\a.inf").is_empty());
+        // RAT family names
+        assert_eq!(rat_name("remcos.exe"), Some("remcos"));
+        assert_eq!(rat_name("nanocore client"), Some("nanocore"));
+        assert!(rat_name("explorer.exe").is_none());
+        assert!(rat_name("agenttesla_loader").is_some());
     }
 }

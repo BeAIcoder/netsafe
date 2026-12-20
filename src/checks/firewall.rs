@@ -230,6 +230,10 @@ fn public_inbound(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         let mut f = ctx.finding(Severity::Low, tf!("{n} 条第三方程序规则对公用网络开放", "{n} third-party program rules are open on public networks", n = other_rules.len()));
         f.detail = t!("这些规则放行的是 Program Files 下已签名的程序，风险较低。若这些程序（如 VPN 客户端）不需要在公用网络被访问，可以在“高级安全 Windows 防火墙”里手动把规则的“配置文件”去掉“公用”。", "These rules allow signed programs under Program Files, which is lower risk. If these programs (e.g. VPN clients) do not need to be reachable on public networks, remove the Public profile from the rule in Windows Defender Firewall with Advanced Security.");
         f.evidence = other_rules.iter().take(12).cloned().collect();
+        f.advice = t!(
+            "确认这些程序确实需要被局域网/外部访问；不需要时打开“高级安全 Windows 防火墙 → 入站规则”，找到对应规则 → 属性 → 高级 → 取消勾选“公用”。",
+            "Confirm these programs really need to be reachable from the LAN/outside; otherwise open Windows Defender Firewall with Advanced Security -> Inbound Rules, edit the rule -> Advanced -> untick Public."
+        );
         out.push(f);
     }
 
