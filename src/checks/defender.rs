@@ -20,6 +20,125 @@ pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "smartscreen", Domain::Defender, 1, false, || t!("SmartScreen 与下载来源标记", "SmartScreen and download warnings"), smartscreen);
     add(v, "other_av", Domain::Defender, 1, false, || t!("第三方杀毒软件注册", "Third-party antivirus registration"), other_av);
     add(v, "defender_firewall_blocks", Domain::Defender, 1, false, || t!("阻止安全软件进程的防火墙规则", "Firewall rules blocking security software"), firewall_blocks);
+    add(v, "defender_protection", Domain::Defender, 2, false, || t!("Defender 攻击面缩减 (ASR) 与云/网络防护", "Defender attack surface reduction (ASR), cloud and network protection"), protection);
+}
+
+/// ASR rule GUIDs suggested in the report (Microsoft Defender attack surface reduction rules).
+const ASR_SUGGESTIONS: &[(&str, &str)] = &[
+    ("9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2", "阻止凭据窃取（保护 LSASS 不被注入）"),
+    ("BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550", "阻止来自邮件/Web 邮件的可执行内容"),
+    ("D4F940AB-401B-4EFC-AADC-AD5F3C50688A", "阻止 Office 应用创建子进程"),
+    ("7674BA52-37EB-4A4F-A9A1-F0F9A1619A2C", "阻止 Adobe Reader 创建子进程"),
+    ("D1E49AAC-8F56-4280-B9BA-993A6D77406C", "阻止 PSExec / WMI 创建的进程"),
+    ("B2B3F03D-6A65-4F7B-A9C7-1C7EF74A9BA4", "阻止不受信任的 USB 设备"),
+    ("33DDEDF1-C6E0-47CB-833E-E391701B72F6", "阻止从安全模式重启"),
+    ("E6DB77E5-3DF2-4CF1-B95A-636979351E5B", "阻止 WMI 事件订阅持久化"),
+];
+
+/// Counts attack surface reduction rules that are active: action 1 = block, 2 = audit, 6 = warn.
+pub fn asr_active(ids: &[String], actions: &[String]) -> usize {
+    ids.iter()
+        .enumerate()
+        .filter(|(i, id)| {
+            !id.trim().is_empty()
+                && matches!(actions.get(*i).and_then(|a| a.trim().parse::<u32>().ok()), Some(1 | 2 | 6))
+        })
+        .count()
+}
+
+/// Defender protection features beyond real-time protection: attack surface reduction rules,
+/// cloud-delivered protection level, sample submission, network protection and controlled folder
+/// access. Read-only: none of these preferences is changed automatically.
+fn protection(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let w = match ctx.wmi_ns(DEFENDER) {
+        Ok(w) => w,
+        Err(e) => return Ok(ctx.skipped(tf!("Defender 管理接口不可用：{e:#}", "Defender management interface is unavailable: {e:#}"))),
+    };
+    let rows = w.query_lossy(
+        "SELECT AttackSurfaceReductionRules_Ids, AttackSurfaceReductionRules_Actions, EnableControlledFolderAccess, MAPSReporting, SubmitSamplesConsent, CloudBlockLevel, EnableNetworkProtection, PUAProtection FROM MSFT_MpPreference",
+    );
+    let Some(r) = rows.first() else {
+        return Ok(ctx.skipped(t!("无法读取 Defender 偏好设置（MSFT_MpPreference 无数据）。", "Defender preferences could not be read (MSFT_MpPreference returned no row).")));
+    };
+    let ids = r.arr_str("AttackSurfaceReductionRules_Ids");
+    let actions = r.arr_str("AttackSurfaceReductionRules_Actions");
+    let active = asr_active(&ids, &actions);
+    let maps = r.u("MAPSReporting").unwrap_or(0) as u32; // 0 off, 1 basic, 2 advanced
+    let samples = r.u("SubmitSamplesConsent").unwrap_or(0) as u32; // 0 prompt, 1 safe, 2 never, 3 all
+    let cloud = r.u("CloudBlockLevel").unwrap_or(0) as u32;
+    let cfa = r.u("EnableControlledFolderAccess").unwrap_or(0) as u32; // 0 off, 1 block, 2 audit
+    let net = r.u("EnableNetworkProtection").unwrap_or(0) as u32; // 0 off, 1 block, 2 audit
+    let pua = r.u("PUAProtection").unwrap_or(0) as u32;
+    let summary = format!(
+        "ASR rules active={active}/{} | MAPSReporting={maps} (0 off/1 basic/2 advanced) | SubmitSamplesConsent={samples} (1 safe/2 never/3 all) | CloudBlockLevel={cloud} | EnableNetworkProtection={net} (0 off/1 block/2 audit) | EnableControlledFolderAccess={cfa} (0 off/1 block/2 audit) | PUAProtection={pua}",
+        ids.len()
+    );
+
+    let mut out: Vec<Finding> = Vec::new();
+    if active == 0 {
+        let mut f = ctx.finding(Severity::Low, t!("未配置攻击面缩减 (ASR) 规则", "No attack surface reduction (ASR) rules are configured"));
+        f.detail = t!(
+            "ASR 在恶意行为发生前由 Defender 直接拦截（如 Office/PDF 阅读器创建子进程、脚本下载执行、LSASS 凭据窃取、WMI 持久化等），是低成本的勒索软件/钓鱼防线。Windows 默认不启用这些规则；可按需在“Windows 安全中心 → 应用和浏览器控制 → 攻击防护”中逐项评估启用。部分规则可能影响旧版宏/脚本业务，启用前请结合自己的软件情况。",
+            "ASR lets Defender block malicious behaviours before they run (Office/PDF readers spawning child processes, script downloads, LSASS credential theft, WMI persistence ...), a low-cost ransomware/phishing defence. Windows does not enable these rules by default; evaluate them in Windows Security -> App & browser control -> Exploit protection/Attack surface reduction. Some rules may affect legacy macros/scripts, so consider your own software first."
+        );
+        let mut ev = vec![summary.clone()];
+        for (guid, text) in ASR_SUGGESTIONS {
+            ev.push(format!("建议评估：{guid} — {text}"));
+        }
+        f.evidence = ev;
+        f.advice = t!(
+            "在 Windows 安全中心手动逐项开启，或用 PowerShell（管理员）Add-MpPreference -AttackSurfaceReductionRules_Ids <GUID> -AttackSurfaceReductionRules_Actions Enabled 为确认兼容的规则启用；NetSafe 不自动修改。",
+            "Enable the rules you have verified as compatible in Windows Security, or with an elevated PowerShell: Add-MpPreference -AttackSurfaceReductionRules_Ids <GUID> -AttackSurfaceReductionRules_Actions Enabled. NetSafe does not change them automatically."
+        );
+        out.push(f);
+    }
+    if maps < 2 {
+        let mut f = ctx.finding(
+            Severity::Low,
+            if maps == 0 {
+                t!("Defender 云保护（MAPS）已关闭", "Defender cloud-delivered protection (MAPS) is off").to_string()
+            } else {
+                t!("Defender 云保护仅为基本模式（建议高级）", "Defender cloud protection is only basic (advanced recommended)").to_string()
+            },
+        );
+        f.detail = t!(
+            "云保护让 Defender 用微软云端模型实时判断可疑文件与行为；关闭或仅基本模式会降低对新出现/无文件攻击的识别率。",
+            "Cloud-delivered protection lets Defender query Microsoft's cloud model in real time; turning it off or leaving only the basic mode lowers detection of new or fileless attacks."
+        );
+        f.evidence = vec![summary.clone()];
+        f.advice = t!("在“Windows 安全中心 → 病毒和威胁防护 → 管理设置”开启云提供的保护并选择高级级别。", "In Windows Security -> Virus & threat protection -> Manage settings, turn on cloud-delivered protection and choose the advanced level.");
+        out.push(f);
+    }
+    if samples == 2 {
+        let mut f = ctx.finding(Severity::Info, t!("Defender 未允许发送安全样本（SubmitSamplesConsent = 从未发送）", "Defender is not allowed to send safe samples (SubmitSamplesConsent = never send)"));
+        f.detail = t!("发送安全样本有助于微软更快识别新恶意软件；不会上传个人文档。该设置可选项。", "Allowing safe sample submission helps Microsoft identify new malware faster; personal documents are not uploaded. This setting is optional.");
+        f.evidence = vec![summary.clone()];
+        f.advice = t!("可在“病毒和威胁防护 → 管理设置 → 改进安全保护”中开启“发送安全样本”。", "Enable 'Send safe samples' under Virus & threat protection -> Manage settings -> Security intelligence updates.");
+        out.push(f);
+    }
+    if net == 0 {
+        let mut f = ctx.finding(Severity::Low, t!("Defender 网络保护未开启（可选）", "Defender network protection is off (optional)"));
+        f.detail = t!("网络保护（Network Protection）可在 Edge/Chrome 等浏览器及任意程序访问恶意 IP/域名时拦截钓鱼、漏洞利用与下载站点；Windows 默认关闭，开启后通常不影响正常上网。", "Network protection blocks access to malicious IPs/domains from browsers (Edge/Chrome and others) and any program, stopping phishing, exploit and download sites. It is off by default on Windows and usually does not affect normal browsing.");
+        f.evidence = vec![summary.clone()];
+        f.advice = t!("可在 Windows 安全中心 → 应用和浏览器控制 → 基于声誉的保护 → 网络保护 中开启；或按组织建议配置。", "Enable it in Windows Security -> App & browser control -> Reputation-based protection -> Network protection, or per your organisation's policy.");
+        out.push(f);
+    }
+    if cfa == 0 {
+        let mut f = ctx.finding(Severity::Info, t!("受控文件夹访问 (CFA) 未开启（可选，勒索软件防护）", "Controlled folder access (CFA) is off (optional ransomware protection)"));
+        f.detail = t!("CFA 只允许受信任程序写入受保护的文件夹（文档、图片等），可阻止勒索软件加密文件；开启后某些旧程序保存文件时可能被拦截，需要手动允许。", "CFA only lets trusted programs write to protected folders (Documents, Pictures ...), blocking ransomware encryption; when enabled some older programs may be blocked from saving until allowed.");
+        f.evidence = vec![summary.clone()];
+        f.advice = t!("如担心勒索软件，可在“Windows 安全中心 → 病毒和威胁防护 → 勒索软件防护 → 管理勒索软件防护”中开启受控文件夹访问。", "If ransomware is a concern, enable Controlled folder access under Windows Security -> Virus & threat protection -> Ransomware protection -> Manage ransomware protection.");
+        out.push(f);
+    }
+    if out.is_empty() {
+        let mut f = ctx.ok(t!(
+            "Defender 防护特性配置良好（ASR / 云保护 / 网络保护 / 受控文件夹访问已启用或为可选默认）",
+            "Defender protection features look good (ASR, cloud protection, network protection and controlled folder access are enabled or optional defaults)"
+        ));
+        f.evidence = vec![summary];
+        return Ok(vec![f]);
+    }
+    Ok(out)
 }
 
 /// Names of non-Defender antivirus products Windows currently reports as enabled.
@@ -521,5 +640,15 @@ mod tests {
         // known tool rule names
         assert!(is_edr_block_rule(&rule("EDRSilencer-rule", "", false, true)));
         assert!(is_edr_block_rule(&rule("BlockEDRTraffic", r"C:\Windows\System32\netsh.exe", false, true)));
+    }
+
+    #[test]
+    fn counts_active_asr_rules() {
+        let ids = vec!["{A}".into(), "{B}".into(), "{C}".into(), "".into()];
+        let actions = vec!["1".into(), "2".into(), "0".into(), "1".into()];
+        assert_eq!(asr_active(&ids, &actions), 2);
+        assert_eq!(asr_active(&ids, &["6".into(), "Enabled".into(), "".into()]), 1);
+        assert_eq!(asr_active(&[], &[]), 0);
+        assert_eq!(asr_active(&["{A}".into()], &[]), 0);
     }
 }

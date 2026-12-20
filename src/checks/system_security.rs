@@ -25,6 +25,7 @@ pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "test_mode", Domain::SystemSecurity, 1, false, || t!("测试签名模式与启动选项", "Test signing mode and boot options"), test_mode);
     add(v, "activation", Domain::SystemSecurity, 3, false, || t!("Windows 激活状态", "Windows activation status"), activation);
     add(v, "legacy_features", Domain::SystemSecurity, 2, false, || t!("遗留组件（PowerShell 2.0 / Telnet）", "Legacy components (PowerShell 2.0 / Telnet)"), legacy_features);
+    add(v, "app_control", Domain::SystemSecurity, 1, false, || t!("应用控制基线（AppLocker / SRP / WDAC）", "Application control baseline (AppLocker / SRP / WDAC)"), app_control);
 }
 
 /// `1` = legacy BIOS, `2` = UEFI, `0` = unknown.
@@ -346,4 +347,89 @@ fn legacy_features(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         out.push(f);
     }
     Ok(out)
+}
+
+/// AppLocker rules live under `Policies\Microsoft\Windows\SrpV2\<collection>\<rule-guid>`.
+fn applocker_rules() -> (usize, Vec<String>) {
+    let mut total = 0usize;
+    let mut detail = Vec::new();
+    for col in ["Exe", "Msi", "Script", "Dll", "Appx"] {
+        let p = format!(r"SOFTWARE\Policies\Microsoft\Windows\SrpV2\{col}");
+        let n = reg::enum_keys(Root::Lm, &p).len();
+        if n > 0 {
+            detail.push(format!("AppLocker {col}: {n} rule(s)"));
+            total += n;
+        }
+    }
+    (total, detail)
+}
+
+/// Software Restriction Policies: rules under `Safer\CodeIdentifiers\{Paths,Extensions}\...`.
+fn srp_rules() -> (usize, Vec<String>) {
+    let p = r"SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers";
+    let mut total = 0usize;
+    let mut detail = Vec::new();
+    for sub in ["Paths", "Extensions"] {
+        let sp = format!(r"{p}\{sub}");
+        let mut n = 0usize;
+        for k in reg::enum_keys(Root::Lm, &sp) {
+            n += 1 + reg::enum_keys(Root::Lm, &format!(r"{sp}\{k}")).len();
+        }
+        if n > 0 {
+            detail.push(format!("SRP {sub}: {n} rule(s)"));
+            total += n;
+        }
+    }
+    (total, detail)
+}
+
+fn wdac_cip_files() -> usize {
+    let dir = format!(r"{}\System32\CodeIntegrity\CiPolicies\Active", crate::sys::sysinfo::windows_dir());
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_file() && e.path().extension().map(|x| x.eq_ignore_ascii_case("cip")).unwrap_or(false))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// Application control posture: reports configured AppLocker / SRP rules and the number of active
+/// WDAC/CI policy files. Informational; allowlist policies are never written automatically.
+fn app_control(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let (al, al_detail) = applocker_rules();
+    let (srp, srp_detail) = srp_rules();
+    let wdac = wdac_cip_files();
+    let mut ev = al_detail;
+    ev.extend(srp_detail);
+    ev.push(format!("WDAC CiPolicies\\Active *.cip files: {wdac}"));
+    if al > 0 || srp > 0 {
+        let mut f = ctx.ok(tf!(
+            "已配置应用控制策略（AppLocker {a} 条 / SRP {s} 条 / WDAC 策略文件 {w} 个）",
+            "Application control policies are configured (AppLocker {a} rules / SRP {s} rules / WDAC policy files {w})",
+            a = al,
+            s = srp,
+            w = wdac
+        ));
+        f.evidence = ev;
+        return Ok(vec![f]);
+    }
+    let mut f = ctx.finding(
+        Severity::Info,
+        tf!(
+            "未配置 AppLocker / SRP 应用白名单（WDAC/CI 策略文件 {w} 个）",
+            "No AppLocker / SRP application allow rules are configured ({w} WDAC/CI policy file(s))",
+            w = wdac
+        ),
+    );
+    f.detail = t!(
+        "应用控制（AppLocker / SRP / WDAC）只允许受信任的程序与脚本运行，可显著提高勒索软件与木马的执行门槛。个人电脑并非必须启用，配置不当会影响软件安装/更新；高价值设备（财务、开发、存放敏感资料）建议评估启用 AppLocker 或 WDAC，并先用审核模式验证。WDAC 活动策略文件数量包含 Windows 自带策略，仅供参考。",
+        "Application control (AppLocker / SRP / WDAC) only lets trusted programs and scripts run, significantly raising the bar for ransomware and trojans. It is optional on a personal PC and misconfiguration affects installs/updates; high-value devices (finance, development, sensitive data) should evaluate AppLocker or WDAC in audit mode first. The WDAC file count includes Windows built-in policies and is informational."
+    );
+    f.evidence = ev;
+    f.advice = t!(
+        "参考 Microsoft AppLocker / WDAC 文档在测试机或审核模式下评估；NetSafe 不会自动写入应用白名单策略。",
+        "Evaluate with Microsoft AppLocker / WDAC documentation on a test machine or in audit mode first; NetSafe never writes application allowlist policies."
+    );
+    Ok(vec![f])
 }

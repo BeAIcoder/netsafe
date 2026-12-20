@@ -8,22 +8,22 @@
 
 ## 功能概览
 
-### 体检：13 个域、72 项检查
+### 体检：13 个域、76 项检查
 
 | 域 | 检查内容 |
 |---|---|
-| 杀毒与防护 | Windows Defender 实时防护 / 行为监控 / IOAV、防篡改、病毒库时效、禁用 Defender 的策略与排除项、服务与驱动启动类型、威胁历史、SmartScreen 与下载来源标记、第三方杀软注册、**Defender 接口不可用（被移除/禁用）告警**、**阻止安全软件（Defender/EDR）进程的防火墙规则（疑似 EDR 屏蔽）** |
+| 杀毒与防护 | Windows Defender 实时防护 / 行为监控 / IOAV、防篡改、病毒库时效、禁用 Defender 的策略与排除项、服务与驱动启动类型、威胁历史、SmartScreen 与下载来源标记、第三方杀软注册、**Defender 接口不可用（被移除/禁用）告警**、**阻止安全软件（Defender/EDR）进程的防火墙规则（疑似 EDR 屏蔽）**、**Defender ASR 攻击面缩减规则 / 云保护 / 样本提交 / 网络保护 / 受控文件夹访问配置** |
 | 系统补丁与更新 | 系统版本支持周期（Windows 10/11 生命周期表）、更新暂停/禁用策略、最近一次成功安装更新、待重启、联机搜索缺失更新（Windows Update Agent） |
 | 防火墙 | 三个配置文件状态与默认入站、默认出站动作（只读展示）、对公用网络生效的入站放行规则（远控软件 / 共享发现 / 投屏 / 开发工具 / 用户可写目录程序 / 全端口规则）、拦截日志 |
 | 端口与协议防护 | 依据内置高危端口目录（CISA KEV / #StopRansomware Guide / Microsoft KB832017 / MS17-010 / NVD 整理）：公用网络被防火墙放行的高危端口（445 SMB、139/137/138 NetBIOS、135 RPC、3389 RDP、23 Telnet、5985 WinRM、数据库/VNC 等，区分端口级放行与程序级规则）、木马/后门默认端口（4444、31337、12345、27374 等）的监听与外联、发现协议服务（SSDP/UPnP/WS-Discovery/mDNS）、高危端口监听清单、**防火墙拦截日志分析（`pfirewall.log` 中公网来源的端口扫描/暴力破解尝试聚合）** |
 | SMB 与局域网共享 | SMBv1、SMB 签名与来宾登录、空会话限制、匿名访问与 NTLM 设置；每个共享的共享权限 + NTFS ACL + 共享内敏感文件（`.env`、私钥、证书、`id_rsa`…） |
 | 远程访问 | RDP（开关 / NLA / 安全层）、远程协助、WinRM、SSH/VNC 服务、第三方远控软件（ToDesk、向日葵/AweSun、TeamViewer、AnyDesk、RustDesk、WorkBuddy Remote 等） |
 | 账户与安全策略 | Guest / 系统默认账户、启用的本地账户与 UF_PASSWD_NOTREQD、管理员组成员、密码与锁定策略、UAC、AutoRun、自动锁屏、自动登录明文密码 |
-| 自启动与驻留排查 | Run/RunOnce、启动文件夹快捷方式、Winlogon、IFEO 调试器劫持、服务（路径/签名/高风险服务/未加引号路径）、计划任务（可疑命令行 / 用户可写目录 / 隐藏任务）、WMI 永久事件订阅、AppInit/AppCert/BootExecute/Winsock LSP/PortProxy/Netsh 助手/打印监视器/Active Setup/组策略脚本（命令行可疑特征已扩展：凭据转储、Defender 篡改、日志/卷影清除、持久化等组合规则） |
+| 自启动与驻留排查 | Run/RunOnce、启动文件夹快捷方式、Winlogon、IFEO 调试器劫持、服务（路径/签名/高风险服务/未加引号路径）、计划任务（可疑命令行 / 用户可写目录 / 隐藏任务）、WMI 永久事件订阅、AppInit/AppCert/BootExecute/Winsock LSP/PortProxy/Netsh 助手/打印监视器/Active Setup/组策略脚本（命令行可疑特征已扩展：凭据转储、Defender 篡改、日志/卷影清除、持久化等组合规则）、**文件完整性基线对比（hosts/启动文件夹/计划任务，`NetSafe.exe baseline` 建立，SHA-256）** |
 | 进程与网络连接 | 运行中进程签名与来源、可疑命令行（含 LSASS 转储 / Mimikatz / Set-MpPreference 篡改 / 防火墙关闭等组合规则）、监听端口及属主、对外连接、hosts / DNS / 代理 / LLMNR / NetBIOS |
-| 安全事件 | 登录失败与外部 IP 爆破、远程登录成功（公网 IP）、账户/组/审计策略变更、新服务安装、日志清空（回看天数可调，默认 14 天） |
+| 安全事件 | 登录失败与外部 IP 爆破、远程登录成功（公网 IP）、账户/组/审计策略变更、新服务安装、日志清空（回看天数可调，默认 14 天）、**Sysmon 遥测部署状态** |
 | 审计与日志 | 60 个高级审计子类别对照推荐表、安全/系统/PowerShell 日志容量、脚本块日志与 4688 命令行、安全日志回溯范围 |
-| 系统安全特性 | Secure Boot、BitLocker、TPM、VBS / 内存完整性 (HVCI) / Credential Guard、LSA 保护、**WDigest 明文凭据缓存**、测试签名模式、激活状态、遗留组件（PowerShell 2.0 / Telnet） |
+| 系统安全特性 | Secure Boot、BitLocker、TPM、VBS / 内存完整性 (HVCI) / Credential Guard、LSA 保护、**WDigest 明文凭据缓存**、测试签名模式、激活状态、遗留组件（PowerShell 2.0 / Telnet）、**应用控制基线（AppLocker / SRP / WDAC 策略文件统计）** |
 | 应用软件与浏览器 | 已装软件对照陈旧/停服目录（7-Zip、WinRAR、VMware、VirtualBox、.NET、Python、Node.js、Git、OpenSSH、PuTTY、EasyConnect 等）、浏览器版本、Chromium/Firefox 扩展权限（debugger / nativeMessaging / 全站 + 敏感权限；银行 UKey 扩展单独识别）、系统 PATH 可写目录、.NET Framework 版本、软件许可合规（Office 激活状态 / Adobe / Autodesk 安装与许可组件清单，只读审计） |
 
 ### 修复：36 个可回滚动作
@@ -62,6 +62,7 @@ NetSafe.exe scan  [--fast] [--deep] [--days 14] [--json] [--out DIR] [--quiet] [
 NetSafe.exe fix   [--dry-run] [--group recommended|confirm|all] [--only id1,id2] [--report report.json] [--yes]
 NetSafe.exe undo  [--list] [--last | --id RUN_ID] [--yes]
 NetSafe.exe report --json report.json [--out DIR]
+NetSafe.exe baseline
 NetSafe.exe --lang zh|en ...
 ```
 
@@ -81,12 +82,15 @@ NetSafe.exe --lang zh|en ...
 .\NetSafe.exe fix --dry-run --only block_highrisk_ports_public
 .\NetSafe.exe fix --only block_highrisk_ports_public --yes
 
+# 在确认系统干净时建立/更新文件完整性基线（之后每次 scan 由 fim_changes 对比变化）
+.\NetSafe.exe baseline
+
 # 列出可回滚的修复运行 / 撤销最近一次
 .\NetSafe.exe undo --list
 .\NetSafe.exe undo --last --yes
 ```
 
-**开发文档**：[开发计划（v0.2）](docs/开发计划.md) 与 [开发进展（v0.2）](docs/开发进展.md)、[开源安全工具调研报告](docs/调研报告-开源安全工具.md)、[v0.3.0 开发计划](docs/开发计划-v0.3.0.md)、[v0.3.0 开发进展](docs/开发进展-v0.3.0.md)。
+**开发文档**：[开发计划（v0.2）](docs/开发计划.md) 与 [开发进展（v0.2）](docs/开发进展.md)、[开源安全工具调研报告](docs/调研报告-开源安全工具.md)、[v0.3.0 开发计划](docs/开发计划-v0.3.0.md)、[v0.3.0 开发进展](docs/开发进展-v0.3.0.md)、[v0.4.0 开发计划](docs/开发计划-v0.4.0.md)、[v0.4.0 开发进展](docs/开发进展-v0.4.0.md)。
 
 > 本 EXE 为窗口子系统程序：在交互式 cmd/PowerShell 提示符下直接运行时，提示符可能先于程序返回；脚本中请用 `Start-Process -Wait` 或管道（如 `.\NetSafe.exe scan | Out-Host`），Git Bash / 批处理会正常等待。可用 `--lang en` 切换英文。
 
@@ -103,6 +107,7 @@ NetSafe.exe --lang zh|en ...
 7. **不改变非目标项**：同名但不同配置文件的防火墙规则（Windows 自带规则常见成对出现）通过 COM 对象身份 + 新状态精确匹配，不会误改“双胞胎”规则。
 8. **新建防火墙阻止规则可回滚**：`block_highrisk_ports_public` / `block_highrisk_ports_all` 创建的 `NetSafe Block High-Risk Ports …` 规则在创建前先写入“按名称删除”的回滚记录，`undo` 按名称删除并回读确认；不会触碰远控软件（ToDesk / 向日葵 / WorkBuddy Remote）的规则与配置。
 9. **许可检查只读**：软件许可合规检查不修改激活状态、不拦截厂商许可域名、不删除正版验证组件；不提供“屏蔽正版检测”能力。
+10. **文件完整性基线只由显式命令写入**：`scan` 只读对比，`NetSafe.exe baseline` 才写入 `%ProgramData%\NetSafe\fim\baseline.json`（可用 `NETSAFE_FIM_DIR` 改位置）；基线加载会忽略 UTF-8 BOM；不写入系统目录或注册表。
 
 ---
 
@@ -121,6 +126,7 @@ NetSafe.exe --lang zh|en ...
 - **端口目录与木马端口为内置清单**：来源和更新日期标注在 `src/catalog/ports.rs` 与 `docs/开发计划.md`，不会自动在线同步；木马/后门默认端口命中属于启发式信号（可能误报 IRC 客户端、开发工具等），需要人工核查，不自动结束进程。Windows 防火墙无法替代 EDR/IPS；“阻止规则”只覆盖目录中的端口，不能防御使用任意端口的木马。
 - **软件许可合规（Office / Adobe / Autodesk）**：只读检查，依赖本机卸载注册表、ClickToRun 配置、WMI `SoftwareLicensingProduct` 与许可服务状态；Microsoft 365 订阅登录激活等场景可能读不到本地记录，此时给出“无法判定请手动核对”。**不提供、也不实现任何屏蔽/绕过正版检测的功能**，未激活产品请通过合法授权激活。
 - **v0.3.0 新增检测的边界**：命令行攻击特征（凭据转储 / Defender 篡改 / 日志与卷影清除 / 持久化等）为启发式组合规则，正常运维脚本也可能命中，需要人工认领；`ports_blocked_log` 只读解析本机 `pfirewall.log`（默认回看 14 天，Windows 防火墙日志为本地时间），日志未开启或无记录时给出提示；`defender_firewall_blocks` / `disable_edr_block_rules` 只覆盖 Windows 防火墙（WDF）规则，纯 WFP 过滤器（如部分 EDRSilencer 用法）不在检查范围；`lsa_ppl_on` 需要重启生效，极少数旧版 LSA 插件/驱动可能不兼容，因此在“需确认”组；`wdigest_off` 仅在本机 `UseLogonCredential` 为非 0 时才写入 0，可回滚。
+- **v0.4.0 新增检查的边界**：`defender_protection` 只读展示 ASR / 云保护 / 样本提交 / 网络保护 / 受控文件夹访问，不自动修改 Defender 偏好设置（部分 ASR 规则可能影响旧软件）；`fim_changes` 需先手动执行 `NetSafe.exe baseline`，Windows 更新、软件安装/卸载也会改动计划任务或启动项，基线变化需逐条确认（未识别时先扫描再更新基线）；`sysmon_status` 仅报告 Sysmon 服务/驱动/通道是否部署，不捆绑或自动安装 Sysmon；`app_control` 统计 AppLocker/SRP 规则与 `CiPolicies\Active\*.cip` 文件数（Windows 11 自带策略也计入），不自动写入应用白名单。WFP 过滤器级 EDR 屏蔽审计、应用级出站防火墙/Lockdown、威胁情报离线包仍为 Backlog。
 - **不替代 EDR**：针对“无文件”、内核级或供应链攻击的检测能力有限。
 - **报告体量**：体检时读取事件日志、签名验证、扫描浏览器扩展与共享目录，通常数秒到十几秒（取决于共享目录大小与主机上已安装的软件数量）。
 
@@ -209,17 +215,18 @@ src/
   main.rs  cli.rs              入口、clap 子命令、进度事件驱动的控制台/后台线程
   model.rs  i18n.rs            数据模型（Finding / CheckResult / ScanReport）、中英文案
   engine.rs                    检查清单（固定权重）→ 多线程调度 → 进度 + 事件通道
-  paths.rs  logging.rs         报告/回滚路径；action.log + debug.log + 内存缓冲
+  fim.rs                       文件完整性基线：CNG SHA-256、监视路径、基线读写、diff、baseline CLI
+  paths.rs  logging.rs         报告/回滚/基线路径；action.log + debug.log + 内存缓冲
   sys/                         Windows 访问层：reg、wmi、sysinfo、scm、netapi、security(ACL/SDDL)、
                                fw(防火墙 COM)、ports、process(签名 + 目录签名)、audit、evtlog、
                                cmds(白名单工具)、wua(Windows Update Agent)、schtasks、cmdline、com
-  checks/                      13 个检测域模块（72 项检查）
+  checks/                      13 个检测域模块（76 项检查）
   fix/                         修复引擎：ctx（记账/计划/复验辅助）、steps（36 个修复）、mod（调度）
   report/                      html.rs（自包含报告）、json
   catalog/                     内置数据：系统生命周期、审计推荐表、防火墙规则分类、远控软件、
                                高危端口目录(ports.rs)、敏感文件名、陈旧软件目录、可疑命令行特征
   ui/app.rs                    egui 图形界面（体检/修复/回滚 + 实时日志 + 进度条）
-docs/                          开发计划 / 开发进展（v0.2、v0.3.0）、开源安全工具调研报告
+docs/                          开发计划 / 开发进展（v0.2、v0.3.0、v0.4.0）、开源安全工具调研报告
 .github/workflows/             ci.yml（构建与测试）、release.yml（打 tag 自动发布 EXE，可选 PFX 签名）
 codesign/NetSafe-codesign.cer  自签名代码签名证书的公钥部分（可公开；私钥在本机存储中不进仓库）
 scripts/sign.ps1               本地签名/验签脚本（SHA-256 + RFC 3161 时间戳；-SelfSigned / -PfxPath / -VerifyOnly）

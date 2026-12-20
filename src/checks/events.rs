@@ -9,12 +9,15 @@ use anyhow::Result;
 use crate::engine::{add, CheckDef, Ctx};
 use crate::model::{Domain, Finding, Severity};
 use crate::sys::evtlog;
+use crate::sys::reg::{self, Root};
+use crate::sys::scm;
 use crate::{t, tf};
 
 pub fn register(v: &mut Vec<CheckDef>) {
     add(v, "failed_logons", Domain::Events, 4, false, || t!("登录失败与暴力破解尝试", "Failed logons and brute-force attempts"), failed_logons);
     add(v, "remote_logons", Domain::Events, 3, false, || t!("远程登录成功记录", "Successful remote logons"), remote_logons);
     add(v, "account_changes", Domain::Events, 2, false, || t!("账户/组/策略变更与新服务事件", "Account, group, policy change and service install events"), account_changes);
+    add(v, "sysmon_status", Domain::Events, 1, false, || t!("Sysmon 遥测部署状态", "Sysmon telemetry deployment status"), sysmon_status);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,4 +290,60 @@ fn account_changes(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         out.push(f);
     }
     Ok(out)
+}
+
+/// Sysmon deployment status (optional endpoint telemetry). Read-only.
+fn sysmon_status(ctx: &mut Ctx) -> Result<Vec<Finding>> {
+    let names = ["Sysmon64", "Sysmon", "SysmonDrv"];
+    let svcs: Vec<(&str, Option<scm::ServiceInfo>)> = names.iter().map(|n| (*n, scm::query(n).ok())).collect();
+    let channel_key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Sysmon/Operational";
+    let channel = reg::key_exists(Root::Lm, channel_key);
+    let channel_enabled = reg::get_u32_opt(Root::Lm, channel_key, "Enabled");
+    let win = crate::sys::sysinfo::windows_dir();
+    let exe = [format!(r"{win}\Sysmon64.exe"), format!(r"{win}\Sysmon.exe")]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file());
+    let svc_lines: Vec<String> = svcs
+        .iter()
+        .filter_map(|(n, s)| s.as_ref().map(|s| format!("service {n}: start={} running={}", scm::start_name(s.start), s.running())))
+        .collect();
+    let running = svcs.iter().filter(|(n, _)| *n != "SysmonDrv").filter_map(|(_, s)| s.as_ref()).any(|s| s.running());
+    let installed = svcs.iter().any(|(_, s)| s.is_some()) || exe.is_some();
+
+    if installed && running {
+        let mut f = ctx.ok(t!("Sysmon 已安装并运行", "Sysmon is installed and running"));
+        let mut ev = svc_lines;
+        ev.push(format!(
+            "Sysmon channel key: exists={channel}, Enabled={channel_enabled:?} | exe: {}",
+            exe.as_deref().unwrap_or("-")
+        ));
+        f.evidence = ev;
+        return Ok(vec![f]);
+    }
+    if installed {
+        let mut f = ctx.finding(Severity::Low, t!("Sysmon 已安装但服务未运行", "Sysmon is installed but its service is not running"));
+        f.detail = t!(
+            "Sysmon 服务停止时不会记录进程创建、网络连接、驱动加载等遥测事件。请检查服务启动类型与配置，或重新安装/启动 Sysmon。",
+            "While the Sysmon service is stopped it records no process creation, network or driver-load telemetry. Check its start type/configuration or start/reinstall Sysmon."
+        );
+        let mut ev = svc_lines;
+        ev.push(format!("channel key exists={channel} | exe: {}", exe.as_deref().unwrap_or("-")));
+        f.evidence = ev;
+        f.advice = t!(
+            "以管理员运行 `sysmon64 -i <配置>`（或启动现有服务）；在事件查看器中确认 Microsoft-Windows-Sysmon/Operational 有记录。",
+            "As administrator run `sysmon64 -i <config>` (or start the existing service); confirm Microsoft-Windows-Sysmon/Operational receives events in Event Viewer."
+        );
+        return Ok(vec![f]);
+    }
+    let mut f = ctx.finding(Severity::Info, t!("未部署 Sysmon 进程/网络遥测（可选）", "Sysmon process/network telemetry is not deployed (optional)"));
+    f.detail = t!(
+        "Sysmon 是微软 Sysinternals 的免费系统监控驱动/服务，可把进程创建（含哈希）、网络连接、驱动加载、注册表持久化等事件写入 Windows 事件日志，便于事后排查横向移动与恶意软件；它不是杀毒软件，不替代 Defender。NetSafe 已有安全事件、脚本块日志与命令行检查，部署 Sysmon 可进一步增强可见性（可选，个人电脑可不装）。",
+        "Sysmon is Microsoft Sysinternals' free monitoring driver/service that logs process creation (with hashes), network connections, driver loads and registry persistence to the Windows event log, helping investigate lateral movement and malware after the fact. It is not antivirus and does not replace Defender. NetSafe already checks security events, script-block logging and command lines; Sysmon adds visibility (optional on a personal PC)."
+    );
+    f.evidence = vec![format!("services Sysmon64/Sysmon/SysmonDrv: not installed | Sysmon exe: absent | channel key exists: {channel}")];
+    f.advice = t!(
+        "如需更强的主机审计：从 Microsoft Sysinternals 官方下载 Sysmon，并使用经过审核的配置（如 Microsoft MSTIC-Sysmon 或 sysmon-modular），安装后在事件查看器确认 Microsoft-Windows-Sysmon/Operational 正常写入；NetSafe 不捆绑第三方二进制。",
+        "For stronger host auditing: download Sysmon from Microsoft Sysinternals and apply a reviewed configuration (e.g. Microsoft MSTIC-Sysmon or sysmon-modular), then confirm Microsoft-Windows-Sysmon/Operational receives events. NetSafe does not bundle third-party binaries."
+    );
+    Ok(vec![f])
 }

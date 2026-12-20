@@ -62,6 +62,12 @@ pub fn undo_root() -> PathBuf {
     data_root().join("undo")
 }
 
+/// Directory holding the file integrity baseline (`%ProgramData%\NetSafe\fim`;
+/// override with `NETSAFE_FIM_DIR` for tests or relocation).
+pub fn fim_dir() -> PathBuf {
+    env_dir("NETSAFE_FIM_DIR").unwrap_or_else(|| data_root().join("fim"))
+}
+
 pub fn find_run_dir(run_id: &str) -> Option<PathBuf> {
     let p = report_root().join(run_id);
     if p.join("report.json").exists() {

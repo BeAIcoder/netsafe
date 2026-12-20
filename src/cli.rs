@@ -44,6 +44,9 @@ pub enum Command {
     /// Re-create the HTML report from an existing report.json.
     #[command(about = ts!("报告：用已有的 report.json 重新生成网页报告", "Re-create the HTML report from an existing report.json"))]
     Report(ReportArgs),
+    /// Create or refresh the file integrity baseline.
+    #[command(about = ts!("基线：建立/更新文件完整性基线（hosts、启动文件夹、计划任务），供 fim_changes 检查对比", "Baseline: create/update the file integrity baseline (hosts, startup folders, scheduled tasks) for the fim_changes check"))]
+    Baseline,
     /// Start the graphical interface (same as starting without arguments).
     #[command(about = ts!("图形界面（等同于不带参数启动）", "Graphical interface (same as starting without arguments)"))]
     Gui,
@@ -155,6 +158,7 @@ pub fn run() -> i32 {
         Some(Command::Fix(a)) => crate::fix::cli_fix(&a),
         Some(Command::Undo(a)) => crate::fix::cli_undo(&a),
         Some(Command::Report(a)) => rerender(a),
+        Some(Command::Baseline) => crate::fim::cli_baseline(),
     };
     match result {
         Ok(code) => code,

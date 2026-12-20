@@ -13,6 +13,7 @@ mod catalog;
 mod checks;
 mod cli;
 mod engine;
+mod fim;
 mod fix;
 mod i18n;
 mod logging;
