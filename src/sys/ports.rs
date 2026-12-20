@@ -4,8 +4,9 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use anyhow::{anyhow, Result};
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6TABLE_OWNER_PID,
-    MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, TCP_TABLE_OWNER_PID_LISTENER, UDP_TABLE_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+    MIB_UDP6TABLE_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+    TCP_TABLE_OWNER_PID_LISTENER, UDP_TABLE_OWNER_PID,
 };
 
 const AF_INET: u32 = 2;
@@ -26,12 +27,17 @@ pub struct PortRow {
 impl PortRow {
     /// Bound to every interface (`0.0.0.0`, `::` or `*`).
     pub fn all_interfaces(&self) -> bool {
-        self.local_addr == "0.0.0.0" || self.local_addr == "::" || self.local_addr == "0.0.0.0:0" || self.local_addr == "*"
+        self.local_addr == "0.0.0.0"
+            || self.local_addr == "::"
+            || self.local_addr == "0.0.0.0:0"
+            || self.local_addr == "*"
     }
 
     /// Bound to loopback only.
     pub fn loopback_only(&self) -> bool {
-        self.local_addr == "127.0.0.1" || self.local_addr == "::1" || self.local_addr.starts_with("127.")
+        self.local_addr == "127.0.0.1"
+            || self.local_addr == "::1"
+            || self.local_addr.starts_with("127.")
     }
 }
 
@@ -97,8 +103,21 @@ pub fn endpoints(listeners_only: bool) -> Result<Vec<PortRow>> {
     let mut out = Vec::new();
     unsafe {
         // TCP v4
-        let class = if listeners_only { TCP_TABLE_OWNER_PID_LISTENER } else { TCP_TABLE_OWNER_PID_ALL };
-        let buf = table(|b, s| GetExtendedTcpTable(b.map(|x| x.as_mut_ptr() as *mut _), s, false, AF_INET, class, 0))?;
+        let class = if listeners_only {
+            TCP_TABLE_OWNER_PID_LISTENER
+        } else {
+            TCP_TABLE_OWNER_PID_ALL
+        };
+        let buf = table(|b, s| {
+            GetExtendedTcpTable(
+                b.map(|x| x.as_mut_ptr() as *mut _),
+                s,
+                false,
+                AF_INET,
+                class,
+                0,
+            )
+        })?;
         if !buf.is_empty() {
             let t = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
             let rows = t.table.as_ptr();
@@ -116,7 +135,16 @@ pub fn endpoints(listeners_only: bool) -> Result<Vec<PortRow>> {
             }
         }
         // TCP v6
-        let buf = table(|b, s| GetExtendedTcpTable(b.map(|x| x.as_mut_ptr() as *mut _), s, false, AF_INET6, class, 0))?;
+        let buf = table(|b, s| {
+            GetExtendedTcpTable(
+                b.map(|x| x.as_mut_ptr() as *mut _),
+                s,
+                false,
+                AF_INET6,
+                class,
+                0,
+            )
+        })?;
         if !buf.is_empty() {
             let t = &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
             let rows = t.table.as_ptr();
@@ -134,7 +162,16 @@ pub fn endpoints(listeners_only: bool) -> Result<Vec<PortRow>> {
             }
         }
         // UDP v4
-        let buf = table(|b, s| GetExtendedUdpTable(b.map(|x| x.as_mut_ptr() as *mut _), s, false, AF_INET, UDP_TABLE_OWNER_PID, 0))?;
+        let buf = table(|b, s| {
+            GetExtendedUdpTable(
+                b.map(|x| x.as_mut_ptr() as *mut _),
+                s,
+                false,
+                AF_INET,
+                UDP_TABLE_OWNER_PID,
+                0,
+            )
+        })?;
         if !buf.is_empty() {
             let t = &*(buf.as_ptr() as *const MIB_UDPTABLE_OWNER_PID);
             let rows = t.table.as_ptr();
@@ -152,7 +189,16 @@ pub fn endpoints(listeners_only: bool) -> Result<Vec<PortRow>> {
             }
         }
         // UDP v6
-        let buf = table(|b, s| GetExtendedUdpTable(b.map(|x| x.as_mut_ptr() as *mut _), s, false, AF_INET6, UDP_TABLE_OWNER_PID, 0))?;
+        let buf = table(|b, s| {
+            GetExtendedUdpTable(
+                b.map(|x| x.as_mut_ptr() as *mut _),
+                s,
+                false,
+                AF_INET6,
+                UDP_TABLE_OWNER_PID,
+                0,
+            )
+        })?;
         if !buf.is_empty() {
             let t = &*(buf.as_ptr() as *const MIB_UDP6TABLE_OWNER_PID);
             let rows = t.table.as_ptr();
@@ -181,7 +227,10 @@ mod tests {
     fn lists_listeners() {
         let l = endpoints(true).expect("listeners");
         assert!(!l.is_empty());
-        assert!(l.iter().filter(|r| r.proto == "TCP").all(|r| r.state == "LISTEN"));
+        assert!(l
+            .iter()
+            .filter(|r| r.proto == "TCP")
+            .all(|r| r.state == "LISTEN"));
         assert!(l.iter().any(|r| r.proto == "UDP"));
         // port 135 (RPC) always listens on every Windows
         assert!(l.iter().any(|r| r.local_port == 135), "{l:?}");

@@ -37,3 +37,27 @@ pub fn all() -> Vec<CheckDef> {
     software::register(&mut v);
     v
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_mode_skips_the_slow_file_walks_and_online_update() {
+        let all = all();
+        let slow: Vec<&str> = all.iter().filter(|c| c.slow).map(|c| c.id).collect();
+        assert_eq!(
+            slow,
+            vec![
+                "missing_updates",
+                "shares",
+                "masquerade_files",
+                "browser_extensions"
+            ]
+        );
+        assert!(
+            all.len() > slow.len() + 1,
+            "the fast mode must still run the regular checks"
+        );
+    }
+}

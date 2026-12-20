@@ -127,6 +127,7 @@ details.finding .body{padding:8px 0 12px}
 .chip{flex:none;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:99px;color:#fff;background:var(--sev);letter-spacing:.04em;white-space:nowrap}
 .ftitle{min-width:0;overflow-wrap:anywhere}
 .fixbadge{flex:none;margin-left:6px;font-family:var(--font-mono);font-weight:400;font-size:11px;color:var(--brand-ink);background:rgba(14,74,90,.09);border:1px solid rgba(14,74,90,.25);border-radius:5px;padding:0 6px;white-space:nowrap}
+.tierbadge{flex:none;font-size:11px;font-weight:600;color:#6b4b00;background:#fff3cf;border:1px solid #e0c36a;border-radius:5px;padding:0 6px;white-space:nowrap}
 .detail{margin:2px 0 8px;max-width:88ch}
 .evidence{margin:8px 0;padding:9px 11px;background:#f1ede2;border:1px solid var(--line-soft);border-radius:6px;font-family:var(--font-mono);font-size:12.3px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
 .advice{margin:8px 0 4px;padding-left:10px;border-left:3px solid var(--brand);color:var(--brand-ink)}
@@ -190,7 +191,8 @@ const JS: &str = r##"
     for(var i=0;i<items.length;i++){
       var el=items[i];
       var sev=el.getAttribute('data-sev')||'';
-      var okSev=(active==='all')||(sev===active);
+      var tier=el.getAttribute('data-tier')||'';
+      var okSev=(active==='all')||(active==='review'?tier==='review':sev===active);
       var okText=(!term)||(el.textContent||'').toLowerCase().indexOf(term)>=0;
       var vis=okSev&&okText;
       el.style.display=vis?'':'none';
@@ -234,6 +236,8 @@ fn render_finding(h: &mut String, f: &Finding, zh: bool) {
     h.push_str(sev_class(f.severity));
     h.push_str("\" data-sev=\"");
     h.push_str(sev_class(f.severity));
+    h.push_str("\" data-tier=\"");
+    h.push_str(f.tier.id());
     h.push('"');
     if open {
         h.push_str(" open");
@@ -242,7 +246,13 @@ fn render_finding(h: &mut String, f: &Finding, zh: bool) {
     h.push_str(sev_class(f.severity));
     h.push_str("\">");
     h.push_str(&esc(&f.severity.name()));
-    h.push_str("</span><span class=\"ftitle\">");
+    h.push_str("</span>");
+    if f.tier == crate::model::Tier::Review {
+        h.push_str("<span class=\"tierbadge\">");
+        h.push_str(&esc(if zh { "需确认" } else { "needs review" }));
+        h.push_str("</span>");
+    }
+    h.push_str("<span class=\"ftitle\">");
     h.push_str(&esc(&f.title));
     h.push_str("</span>");
     if f.fix.is_some() {
@@ -290,7 +300,10 @@ fn render_finding(h: &mut String, f: &Finding, zh: bool) {
     h.push_str("</div></details>\n");
 }
 
-fn domain_counts(report: &ScanReport, d: Domain) -> (usize, usize, usize, usize, usize, Option<Severity>) {
+fn domain_counts(
+    report: &ScanReport,
+    d: Domain,
+) -> (usize, usize, usize, usize, usize, Option<Severity>) {
     let (mut c, mut hi, mut me, mut lo, mut inf) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut worst: Option<Severity> = None;
     for f in report.findings().filter(|f| f.domain == d) {
@@ -323,6 +336,10 @@ pub fn render(report: &ScanReport) -> String {
     let n_med = report.count(Severity::Medium);
     let n_low = report.count(Severity::Low);
     let n_info = report.count(Severity::Info);
+    let n_review = report
+        .findings()
+        .filter(|f| f.tier == crate::model::Tier::Review && f.severity.is_issue())
+        .count();
     let issues = report.issue_count();
     let checks_total = report.results.len();
     let checks_err = report.results.iter().filter(|r| r.error.is_some()).count();
@@ -332,28 +349,63 @@ pub fn render(report: &ScanReport) -> String {
     h.push_str("<!doctype html>\n<html lang=\"");
     h.push_str(if zh { "zh-CN" } else { "en" });
     h.push_str("\" data-zcode-design>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
-    h.push_str(&esc(&tf!("NetSafe 安全体检报告 — {c}", "NetSafe security report — {c}", c = m.computer)));
+    h.push_str(&esc(&tf!(
+        "NetSafe 安全体检报告 — {c}",
+        "NetSafe security report — {c}",
+        c = m.computer
+    )));
     h.push_str("</title>\n<style>");
     h.push_str(CSS);
     h.push_str("</style>\n</head>\n<body>\n<a class=\"skip\" href=\"#findings\">");
-    h.push_str(&esc(if zh { "跳到发现列表" } else { "Skip to findings" }));
+    h.push_str(&esc(if zh {
+        "跳到发现列表"
+    } else {
+        "Skip to findings"
+    }));
     h.push_str("</a>\n");
 
     // ---------- masthead
     h.push_str("<header class=\"mast wrap\"><div class=\"brand\">");
     h.push_str("<svg viewBox=\"0 0 48 48\" aria-hidden=\"true\"><path d=\"M24 4 7 10v12c0 10.2 6.8 18.4 17 22 10.2-3.6 17-11.8 17-22V10L24 4z\" fill=\"none\" stroke=\"#0e4a5a\" stroke-width=\"3\"/><path d=\"M16 24.5l5.5 5.5L32.5 18\" fill=\"none\" stroke=\"#1f7a4d\" stroke-width=\"3.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>");
     h.push_str("<div><div class=\"name\">NetSafe</div><div class=\"sub\">");
-    h.push_str(&esc(if zh { "安全体检报告 · SECURITY POSTURE REPORT" } else { "SECURITY POSTURE REPORT" }));
+    h.push_str(&esc(if zh {
+        "安全体检报告 · SECURITY POSTURE REPORT"
+    } else {
+        "SECURITY POSTURE REPORT"
+    }));
     h.push_str("</div></div></div><div class=\"meta\">");
-    h.push_str(&esc(&tf!("主机 {} · 用户 {}", "Host {} · user {}", m.computer, m.user)));
+    h.push_str(&esc(&tf!(
+        "主机 {} · 用户 {}",
+        "Host {} · user {}",
+        m.computer,
+        m.user
+    )));
     h.push_str("<br>");
-    h.push_str(&esc(&format!("{} {} · build {}", m.os, m.os_display_version, m.os_build)));
+    h.push_str(&esc(&format!(
+        "{} {} · build {}",
+        m.os, m.os_display_version, m.os_build
+    )));
     h.push_str("<br>");
-    h.push_str(&esc(&tf!("体检时间 {} · 用时 {s:.1} 秒 · 回看 {d} 天", "Scanned {} · {s:.1} s · {d}-day window", m.started, s = secs, d = m.lookback_days)));
+    h.push_str(&esc(&tf!(
+        "体检时间 {} · 用时 {s:.1} 秒 · 回看 {d} 天",
+        "Scanned {} · {s:.1} s · {d}-day window",
+        m.started,
+        s = secs,
+        d = m.lookback_days
+    )));
     h.push_str("<br><span class=\"rid\">");
-    h.push_str(&esc(&tf!("运行号 {} · 工具版本 v{}", "Run {} · tool v{}", m.run_id, m.tool_version)));
+    h.push_str(&esc(&tf!(
+        "运行号 {} · 工具版本 v{}",
+        "Run {} · tool v{}",
+        m.run_id,
+        m.tool_version
+    )));
     if !m.elevated {
-        h.push_str(&esc(if zh { " · 未以管理员运行（部分检查可能不完整）" } else { " · not elevated (some checks may be incomplete)" }));
+        h.push_str(&esc(if zh {
+            " · 未以管理员运行（部分检查可能不完整）"
+        } else {
+            " · not elevated (some checks may be incomplete)"
+        }));
     }
     h.push_str("</span></div></header>\n");
 
@@ -365,20 +417,27 @@ pub fn render(report: &ScanReport) -> String {
     h.push_str("\">");
     // gauge ring: r=54, C = 2*pi*54 = 339.292
     let circ = 339.292f64;
-    let dash = circ * (score.max(0).min(100) as f64) / 100.0;
+    let dash = circ * (score.clamp(0, 100) as f64) / 100.0;
     h.push_str("<svg viewBox=\"0 0 140 140\" role=\"img\" aria-label=\"");
     h.push_str(&esc(&tf!("得分 {s} / 100", "score {s} of 100", s = score)));
     h.push_str("\"><circle cx=\"70\" cy=\"70\" r=\"54\" fill=\"none\" stroke=\"#e4ddcf\" stroke-width=\"12\"/><circle class=\"ring\" cx=\"70\" cy=\"70\" r=\"54\" fill=\"none\" stroke-width=\"12\" stroke-linecap=\"round\" stroke-dasharray=\"");
     h.push_str(&format!("{dash:.2} {circ:.2}"));
     h.push_str("\" transform=\"rotate(-90 70 70)\"/><text x=\"70\" y=\"66\" text-anchor=\"middle\" class=\"num\" fill=\"currentColor\" style=\"font-size:36px\">");
     h.push_str(&score.to_string());
-    h.push_str("</text><text x=\"70\" y=\"88\" text-anchor=\"middle\" class=\"pt\">/ 100</text></svg>");
+    h.push_str(
+        "</text><text x=\"70\" y=\"88\" text-anchor=\"middle\" class=\"pt\">/ 100</text></svg>",
+    );
     h.push_str("<div><div class=\"lbl\">");
     h.push_str(&esc(if zh { "安全评分" } else { "SECURITY SCORE" }));
     h.push_str("</div><div class=\"grade\">");
     h.push_str(&esc(grade_txt));
     h.push_str("</div><div class=\"lbl\" style=\"margin-top:6px\">");
-    h.push_str(&esc(&tf!("{n} 项检查 · {i} 项风险", "{n} checks · {i} issues", n = checks_total, i = issues)));
+    h.push_str(&esc(&tf!(
+        "{n} 项检查 · {i} 项风险",
+        "{n} checks · {i} issues",
+        n = checks_total,
+        i = issues
+    )));
     h.push_str("</div></div></div>\n");
 
     h.push_str("<div><div class=\"verdict\"><p>");
@@ -402,9 +461,17 @@ pub fn render(report: &ScanReport) -> String {
         )));
     }
     h.push_str("</p><p class=\"hint\">");
+    if n_review > 0 {
+        h.push_str(&esc(&tf!(
+            "其中 {n} 项标有“需确认”：它们是启发式信号（扩展权限、无签名、用户可写目录等），需要你确认是否自己安装/使用，按半分计入评分。",
+            "{n} items are marked “needs review”: heuristic signals (extension permissions, unsigned binaries, user-writable folders ...) that you should confirm; they count at half weight in the score.",
+            n = n_review
+        )));
+        h.push(' ');
+    }
     h.push_str(&esc(&tf!(
-        "本机最近重启：{b} · 系统安装于 {ins} · 报告含机器名/账户名/路径，外发前请脱敏。",
-        "Last boot: {b} · Windows installed {ins} · this report contains machine, account and path names; redact before sharing.",
+        "本机最近重启：{b} · 系统安装于 {ins} · 报告含机器名/账户名/路径，外发前请用 report --redact 脱敏。",
+        "Last boot: {b} · Windows installed {ins} · this report contains machine, account and path names; use report --redact before sharing.",
         b = if m.last_boot.is_empty() { "-" } else { m.last_boot.as_str() },
         ins = if m.install_date.is_empty() { "-" } else { m.install_date.as_str() }
     )));
@@ -412,9 +479,19 @@ pub fn render(report: &ScanReport) -> String {
 
     // severity tiles (click = filter)
     h.push_str("<div class=\"tiles\" role=\"group\" aria-label=\"");
-    h.push_str(&esc(if zh { "按级别筛选" } else { "Filter by severity" }));
+    h.push_str(&esc(if zh {
+        "按级别筛选"
+    } else {
+        "Filter by severity"
+    }));
     h.push_str("\">");
-    for (sev, n) in [(Severity::Critical, n_crit), (Severity::High, n_high), (Severity::Medium, n_med), (Severity::Low, n_low), (Severity::Info, n_info)] {
+    for (sev, n) in [
+        (Severity::Critical, n_crit),
+        (Severity::High, n_high),
+        (Severity::Medium, n_med),
+        (Severity::Low, n_low),
+        (Severity::Info, n_info),
+    ] {
         h.push_str("<button type=\"button\" class=\"tile t-");
         h.push_str(sev.id());
         h.push_str(if n == 0 { " zero" } else { "" });
@@ -435,11 +512,23 @@ pub fn render(report: &ScanReport) -> String {
 
     // ---------- domain cards
     h.push_str("<div class=\"domains-title\"><h2>");
-    h.push_str(&esc(&tf!("{n} 个检查域", "{n} domains", n = Domain::ALL.len())));
+    h.push_str(&esc(&tf!(
+        "{n} 个检查域",
+        "{n} domains",
+        n = Domain::ALL.len()
+    )));
     h.push_str("</h2><span class=\"h-sub\">");
-    h.push_str(&esc(if zh { "点击卡片跳转到该域的发现" } else { "Click a card to jump to its findings" }));
+    h.push_str(&esc(if zh {
+        "点击卡片跳转到该域的发现"
+    } else {
+        "Click a card to jump to its findings"
+    }));
     h.push_str("</span></div>\n<nav class=\"grid-dom\" aria-label=\"");
-    h.push_str(&esc(if zh { "检查域导航" } else { "Domain navigation" }));
+    h.push_str(&esc(if zh {
+        "检查域导航"
+    } else {
+        "Domain navigation"
+    }));
     h.push_str("\">\n");
     for d in Domain::ALL {
         let (c, hi, me, lo, inf, worst) = domain_counts(report, d);
@@ -493,6 +582,7 @@ pub fn render(report: &ScanReport) -> String {
         (t!("中危", "Medium"), "medium"),
         (t!("低危", "Low"), "low"),
         (t!("提示", "Info"), "info"),
+        (t!("需确认", "Needs review"), "review"),
         (t!("通过", "OK"), "ok"),
     ] {
         h.push_str("<button type=\"button\" class=\"chipbtn");
@@ -506,40 +596,76 @@ pub fn render(report: &ScanReport) -> String {
         h.push_str("</button>");
     }
     h.push_str("<input type=\"search\" id=\"q\" placeholder=\"");
-    h.push_str(&esc(if zh { "搜索标题、说明、证据……" } else { "Search titles, details, evidence…" }));
+    h.push_str(&esc(if zh {
+        "搜索标题、说明、证据……"
+    } else {
+        "Search titles, details, evidence…"
+    }));
     h.push_str("\" aria-label=\"");
-    h.push_str(&esc(if zh { "搜索发现" } else { "Search findings" }));
+    h.push_str(&esc(if zh {
+        "搜索发现"
+    } else {
+        "Search findings"
+    }));
     h.push_str("\"><button type=\"button\" class=\"chipbtn\" id=\"expand\">");
     h.push_str(&esc(&t!("展开全部", "Expand all")));
     h.push_str("</button><button type=\"button\" class=\"chipbtn\" id=\"collapse\">");
     h.push_str(&esc(&t!("收起全部", "Collapse all")));
     h.push_str("</button><span class=\"count\"><span id=\"shown\"></span> / ");
-    h.push_str(&report.findings().filter(|f| f.severity.is_issue()).count().to_string());
+    h.push_str(
+        &report
+            .findings()
+            .filter(|f| f.severity.is_issue())
+            .count()
+            .to_string(),
+    );
     h.push_str("</span></div>\n");
 
     // ---------- domain sections with findings
     for d in Domain::ALL {
         let mut list: Vec<&Finding> = report.findings().filter(|f| f.domain == d).collect();
-        list.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| b.title.len().cmp(&a.title.len())));
-        let errs: Vec<&CheckResult> = report.results.iter().filter(|r| r.domain == d && r.error.is_some()).collect();
+        list.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then_with(|| b.title.len().cmp(&a.title.len()))
+        });
+        let errs: Vec<&CheckResult> = report
+            .results
+            .iter()
+            .filter(|r| r.domain == d && r.error.is_some())
+            .collect();
         let (c, hi, me, lo, inf, _) = domain_counts(report, d);
         let issue_count = c + hi + me + lo + inf;
         h.push_str("<section class=\"domain\" id=\"d-");
         h.push_str(d.id());
         h.push_str("\"><div class=\"dhead\"><span class=\"idx\">");
-        h.push_str(&format!("{:02}", Domain::ALL.iter().position(|x| *x == d).unwrap_or(0) + 1));
+        h.push_str(&format!(
+            "{:02}",
+            Domain::ALL.iter().position(|x| *x == d).unwrap_or(0) + 1
+        ));
         h.push_str("</span><h3>");
         h.push_str(&esc(&d.name()));
         h.push_str("</h3><span class=\"sum\">");
         if issue_count == 0 {
-            h.push_str(&esc(&tf!("未发现需要关注的问题（{n} 条通过）", "nothing to fix ({n} passed)", n = report.findings().filter(|f| f.domain == d && f.severity == Severity::Ok).count())));
+            h.push_str(&esc(&tf!(
+                "未发现需要关注的问题（{n} 条通过）",
+                "nothing to fix ({n} passed)",
+                n = report
+                    .findings()
+                    .filter(|f| f.domain == d && f.severity == Severity::Ok)
+                    .count()
+            )));
         } else {
             h.push_str(&esc(&tf!("{n} 项需关注", "{n} to review", n = issue_count)));
         }
         h.push_str("</span></div>\n");
         if list.is_empty() && errs.is_empty() {
             h.push_str("<div class=\"dempty\">");
-            h.push_str(&esc(if zh { "该域没有返回结果。" } else { "This domain returned no results." }));
+            h.push_str(&esc(if zh {
+                "该域没有返回结果。"
+            } else {
+                "This domain returned no results."
+            }));
             h.push_str("</div>\n");
         }
         for f in &list {
@@ -547,7 +673,12 @@ pub fn render(report: &ScanReport) -> String {
         }
         for r in &errs {
             h.push_str("<div class=\"checkerr\" data-sev=\"error\">");
-            h.push_str(&esc(&tf!("检查「{}」出错：{}", "Check '{}' failed: {}", r.title, r.error.clone().unwrap_or_default())));
+            h.push_str(&esc(&tf!(
+                "检查「{}」出错：{}",
+                "Check '{}' failed: {}",
+                r.title,
+                r.error.clone().unwrap_or_default()
+            )));
             h.push_str("</div>\n");
         }
         h.push_str("</section>\n");
@@ -568,14 +699,22 @@ pub fn render(report: &ScanReport) -> String {
     }
     if !fixes.is_empty() {
         h.push_str("<section class=\"remed\" aria-label=\"");
-        h.push_str(&esc(if zh { "可自动修复项汇总" } else { "Auto-fixable items" }));
+        h.push_str(&esc(if zh {
+            "可自动修复项汇总"
+        } else {
+            "Auto-fixable items"
+        }));
         h.push_str("\"><h2>");
-        h.push_str(&esc(if zh { "可自动修复项" } else { "Auto-fixable items" }));
+        h.push_str(&esc(if zh {
+            "可自动修复项"
+        } else {
+            "Auto-fixable items"
+        }));
         h.push_str("</h2><p class=\"lead\">");
         h.push_str(&esc(if zh {
-            "以下发现对应工具内置的修复动作，共涉及若干修复编号。在图形界面打开“修复”页（或命令行 fix）可先演练再执行；每一步修改都会在动手前写入回滚记录，可随时 undo 还原。会影响局域网共享或需要重启的项目已单独归类，默认不勾选。"
+            "以下发现对应工具内置的修复动作，共涉及若干修复编号。在图形界面打开“修复”页（或命令行 fix）可先演练再执行；每一步修改都会在动手前写入回滚记录，可随时 undo 还原。会影响局域网共享或需要重启的项目已单独归类，默认不勾选。注意：defender_update（病毒库更新）与 updates_install（Windows 更新安装）是单向操作，不写入回滚记录。"
         } else {
-            "These findings map to built-in fix actions. Use the Fix page in the GUI (or the fix command) to rehearse and then apply; every change is written to the undo journal before it is made, so undo can restore it. Items affecting LAN sharing or needing a reboot are grouped separately and off by default."
+            "These findings map to built-in fix actions. Use the Fix page in the GUI (or the fix command) to rehearse and then apply; every change is written to the undo journal before it is made, so undo can restore it. Items affecting LAN sharing or needing a reboot are grouped separately and off by default. Note: defender_update (signature update) and updates_install (Windows Update) are one-way operations that are not journaled."
         }));
         h.push_str("</p>\n<table class=\"fixes\"><thead><tr><th>");
         h.push_str(&esc(&t!("修复编号", "Fix id")));
@@ -585,7 +724,10 @@ pub fn render(report: &ScanReport) -> String {
         h.push_str(&esc(&t!("项数", "Count")));
         h.push_str("</th></tr></thead><tbody>\n");
         for (id, titles) in &fixes {
-            let n = report.findings().filter(|f| f.fix.as_deref() == Some(id.as_str())).count();
+            let n = report
+                .findings()
+                .filter(|f| f.fix.as_deref() == Some(id.as_str()))
+                .count();
             h.push_str("<tr><td class=\"id\">");
             h.push_str(&esc(id));
             h.push_str("</td><td>");
@@ -602,7 +744,14 @@ pub fn render(report: &ScanReport) -> String {
 
     // ---------- footer
     h.push_str("<footer><div class=\"legend\">");
-    for s in [Severity::Critical, Severity::High, Severity::Medium, Severity::Low, Severity::Info, Severity::Ok] {
+    for s in [
+        Severity::Critical,
+        Severity::High,
+        Severity::Medium,
+        Severity::Low,
+        Severity::Info,
+        Severity::Ok,
+    ] {
         h.push_str("<span class=\"lg\" style=\"--sev:var(--");
         h.push_str(s.id());
         h.push_str(")\"><span class=\"dot\"></span>");
@@ -611,12 +760,18 @@ pub fn render(report: &ScanReport) -> String {
     }
     h.push_str("</div><div>");
     h.push_str(&esc(&tf!(
-        "评分口径：每个检查域满分 100，出现严重 / 高危 / 中危 / 低危分别扣 25 / 12 / 5 / 1 分，总分取 {n} 个域的平均分。本工具只做只读检查与可回滚的加固，不能替代 EDR；无签名不等于恶意，需要人工认领。",
-        "Scoring: every domain starts at 100 and loses 25 / 12 / 5 / 1 points for critical / high / medium / low findings present (once per level); the total is the mean over the {n} domains. NetSafe performs read-only checks and reversible hardening only and is not a replacement for EDR; unsigned is not the same as malicious.",
+        "评分口径：每个检查域满分 100，按该域每条发现的严重度扣分（严重 25 / 高危 12 / 中危 5 / 低危 1，每条分别计算；标“需确认”的启发式发现按半分计），域分最低 0；总分 = 40% × {n} 个域的平均分 + 60% × 最弱域得分，四舍五入，0–100 均可达到。本工具只做只读检查与可回滚加固，不能替代 EDR；无签名不等于恶意，需人工认领。",
+        "Scoring: every domain starts at 100 and loses the penalty of each finding in it (critical 25 / high 12 / medium 5 / low 1, per finding; heuristic “needs review” items count half), floored at 0; total = 40% × mean of the {n} domains + 60% × weakest domain, rounded, so the full 0–100 range is reachable. NetSafe performs read-only checks and reversible hardening only and is not a replacement for EDR; unsigned is not the same as malicious.",
         n = Domain::ALL.len()
     )));
     h.push_str("</div><div>");
-    h.push_str(&esc(&tf!("NetSafe v{v} · {run} · 报告生成于 {t}", "NetSafe v{v} · {run} · report rendered {t}", v = m.tool_version, run = m.run_id, t = m.finished)));
+    h.push_str(&esc(&tf!(
+        "NetSafe v{v} · {run} · 报告生成于 {t}",
+        "NetSafe v{v} · {run} · report rendered {t}",
+        v = m.tool_version,
+        run = m.run_id,
+        t = m.finished
+    )));
     h.push_str("</div></footer>\n</main>\n<script>");
     h.push_str(JS);
     h.push_str("</script>\n</body>\n</html>\n");
@@ -634,6 +789,7 @@ mod tests {
             check_id: "x".into(),
             domain: Domain::Firewall,
             severity: sev,
+            tier: crate::model::Tier::Confirmed,
             title: title.into(),
             detail: "detail <b>&\"'".into(),
             evidence: vec!["line <1> & \"2\"".into()],
@@ -658,6 +814,7 @@ mod tests {
                 last_boot: "".into(),
                 ui_language: "zh".into(),
                 lookback_days: 14,
+                canceled: false,
             },
             results: vec![CheckResult {
                 id: "x".into(),
@@ -688,5 +845,16 @@ mod tests {
         for d in Domain::ALL {
             assert!(html.contains(&format!("id=\"d-{}\"", d.id())));
         }
+    }
+
+    #[test]
+    fn renders_review_badge_and_filter() {
+        let mut r = tiny();
+        r.results[0].findings[0].tier = crate::model::Tier::Review;
+        let html = render(&r);
+        assert!(html.contains("data-tier=\"review\""));
+        assert!(html.contains("tierbadge"));
+        assert!(html.contains("需确认"));
+        assert!(html.contains("data-filter=\"review\""));
     }
 }

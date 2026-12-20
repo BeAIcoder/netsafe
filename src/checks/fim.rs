@@ -9,7 +9,20 @@ use crate::model::{Domain, Finding, Severity};
 use crate::{t, tf};
 
 pub fn register(v: &mut Vec<CheckDef>) {
-    add(v, "fim_changes", Domain::Persistence, 2, false, || t!("文件完整性基线（hosts/启动目录/计划任务）", "File integrity baseline (hosts, startup folders, scheduled tasks)"), fim_changes);
+    add(
+        v,
+        "fim_changes",
+        Domain::Persistence,
+        2,
+        false,
+        || {
+            t!(
+                "文件完整性基线（hosts/启动目录/计划任务）",
+                "File integrity baseline (hosts, startup folders, scheduled tasks)"
+            )
+        },
+        fim_changes,
+    );
 }
 
 fn short(hash: &str) -> &str {
@@ -20,7 +33,13 @@ fn fim_changes(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let bpath = fim::baseline_path();
     let watched = fim::watched_files().len();
     let Some(base) = fim::load_baseline() else {
-        let mut f = ctx.finding(Severity::Info, t!("尚未建立文件完整性基线", "No file integrity baseline has been created yet"));
+        let mut f = ctx.finding(
+            Severity::Info,
+            t!(
+                "尚未建立文件完整性基线",
+                "No file integrity baseline has been created yet"
+            ),
+        );
         f.detail = t!(
             "文件完整性监视 (FIM) 会对 hosts 等网络配置文件、所有用户的启动文件夹、计划任务目录计算 SHA-256 并保存为基线；之后每次体检对比新增/修改/删除，帮助发现被篡改的自启动项。建立基线本身需要你显式执行一次命令（体检只读）。",
             "File integrity monitoring (FIM) hashes hosts-style files, every user's Startup folder and the scheduled task files with SHA-256 into a baseline; later scans compare added/modified/removed files to expose tampered autostarts. Creating the baseline is explicit (a scan is read-only)."
@@ -43,10 +62,19 @@ fn fim_changes(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             "File integrity baseline matches ({n} file(s) unchanged)",
             n = cur.len()
         ));
-        f.evidence = vec![format!("baseline: {} (created {}) | files hashed: {}", bpath.display(), base.created, cur.len())];
+        f.evidence = vec![format!(
+            "baseline: {} (created {}) | files hashed: {}",
+            bpath.display(),
+            base.created,
+            cur.len()
+        )];
         return Ok(vec![f]);
     }
-    let sev = if d.modified.is_empty() && d.added.is_empty() { Severity::Low } else { Severity::Medium };
+    let sev = if d.modified.is_empty() && d.added.is_empty() {
+        Severity::Low
+    } else {
+        Severity::Medium
+    };
     let mut f = ctx.finding(
         sev,
         tf!(

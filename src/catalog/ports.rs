@@ -421,23 +421,109 @@ pub struct MalwarePort {
 }
 
 pub const MALWARE_PORTS: &[MalwarePort] = &[
-    MalwarePort { port: 4444, proto: Proto::Tcp, name: "Metasploit / RAT", severity: Severity::High, note_zh: "Metasploit 默认反弹 shell 端口，也被大量远控木马使用", note_en: "Default Metasploit reverse-shell port, used by many RATs" },
-    MalwarePort { port: 4445, proto: Proto::Tcp, name: "Metasploit (alt)", severity: Severity::High, note_zh: "Metasploit 备选监听端口", note_en: "Alternate Metasploit listener" },
-    MalwarePort { port: 1337, proto: Proto::Tcp, name: "Backdoor (common)", severity: Severity::High, note_zh: "“leet”端口，常见后门默认值", note_en: "'leet' port often used as a backdoor default" },
-    MalwarePort { port: 31337, proto: Proto::Tcp, name: "Back Orifice", severity: Severity::High, note_zh: "Back Orifice 后门默认端口", note_en: "Back Orifice backdoor default port" },
-    MalwarePort { port: 54320, proto: Proto::Tcp, name: "Back Orifice 2000 (ctrl)", severity: Severity::High, note_zh: "Back Orifice 2000 控制端口", note_en: "Back Orifice 2000 control port" },
-    MalwarePort { port: 54321, proto: Proto::Tcp, name: "Back Orifice 2000 (data)", severity: Severity::High, note_zh: "Back Orifice 2000 数据端口", note_en: "Back Orifice 2000 data port" },
-    MalwarePort { port: 12345, proto: Proto::Tcp, name: "NetBus", severity: Severity::High, note_zh: "NetBus 后门默认端口", note_en: "NetBus backdoor default port" },
-    MalwarePort { port: 27374, proto: Proto::Tcp, name: "SubSeven", severity: Severity::High, note_zh: "SubSeven 后门默认端口", note_en: "SubSeven backdoor default port" },
-    MalwarePort { port: 6666, proto: Proto::Tcp, name: "IRC / C2", severity: Severity::Medium, note_zh: "IRC 常用于僵尸网络 C2（也可能是正常 IRC 客户端）", note_en: "IRC is used for botnet C2 (could also be a legitimate IRC client)" },
-    MalwarePort { port: 6667, proto: Proto::Tcp, name: "IRC / C2", severity: Severity::Medium, note_zh: "IRC 常用于僵尸网络 C2（也可能是正常 IRC 客户端）", note_en: "IRC is used for botnet C2 (could also be a legitimate IRC client)" },
-    MalwarePort { port: 6668, proto: Proto::Tcp, name: "IRC / C2", severity: Severity::Medium, note_zh: "IRC 常用于僵尸网络 C2", note_en: "IRC is used for botnet C2" },
-    MalwarePort { port: 6669, proto: Proto::Tcp, name: "IRC / C2", severity: Severity::Medium, note_zh: "IRC 常用于僵尸网络 C2", note_en: "IRC is used for botnet C2" },
+    MalwarePort {
+        port: 4444,
+        proto: Proto::Tcp,
+        name: "Metasploit / RAT",
+        severity: Severity::High,
+        note_zh: "Metasploit 默认反弹 shell 端口，也被大量远控木马使用",
+        note_en: "Default Metasploit reverse-shell port, used by many RATs",
+    },
+    MalwarePort {
+        port: 4445,
+        proto: Proto::Tcp,
+        name: "Metasploit (alt)",
+        severity: Severity::High,
+        note_zh: "Metasploit 备选监听端口",
+        note_en: "Alternate Metasploit listener",
+    },
+    MalwarePort {
+        port: 1337,
+        proto: Proto::Tcp,
+        name: "Backdoor (common)",
+        severity: Severity::High,
+        note_zh: "“leet”端口，常见后门默认值",
+        note_en: "'leet' port often used as a backdoor default",
+    },
+    MalwarePort {
+        port: 31337,
+        proto: Proto::Tcp,
+        name: "Back Orifice",
+        severity: Severity::High,
+        note_zh: "Back Orifice 后门默认端口",
+        note_en: "Back Orifice backdoor default port",
+    },
+    MalwarePort {
+        port: 54320,
+        proto: Proto::Tcp,
+        name: "Back Orifice 2000 (ctrl)",
+        severity: Severity::High,
+        note_zh: "Back Orifice 2000 控制端口",
+        note_en: "Back Orifice 2000 control port",
+    },
+    MalwarePort {
+        port: 54321,
+        proto: Proto::Tcp,
+        name: "Back Orifice 2000 (data)",
+        severity: Severity::High,
+        note_zh: "Back Orifice 2000 数据端口",
+        note_en: "Back Orifice 2000 data port",
+    },
+    MalwarePort {
+        port: 12345,
+        proto: Proto::Tcp,
+        name: "NetBus",
+        severity: Severity::High,
+        note_zh: "NetBus 后门默认端口",
+        note_en: "NetBus backdoor default port",
+    },
+    MalwarePort {
+        port: 27374,
+        proto: Proto::Tcp,
+        name: "SubSeven",
+        severity: Severity::High,
+        note_zh: "SubSeven 后门默认端口",
+        note_en: "SubSeven backdoor default port",
+    },
+    MalwarePort {
+        port: 6666,
+        proto: Proto::Tcp,
+        name: "IRC / C2",
+        severity: Severity::Medium,
+        note_zh: "IRC 常用于僵尸网络 C2（也可能是正常 IRC 客户端）",
+        note_en: "IRC is used for botnet C2 (could also be a legitimate IRC client)",
+    },
+    MalwarePort {
+        port: 6667,
+        proto: Proto::Tcp,
+        name: "IRC / C2",
+        severity: Severity::Medium,
+        note_zh: "IRC 常用于僵尸网络 C2（也可能是正常 IRC 客户端）",
+        note_en: "IRC is used for botnet C2 (could also be a legitimate IRC client)",
+    },
+    MalwarePort {
+        port: 6668,
+        proto: Proto::Tcp,
+        name: "IRC / C2",
+        severity: Severity::Medium,
+        note_zh: "IRC 常用于僵尸网络 C2",
+        note_en: "IRC is used for botnet C2",
+    },
+    MalwarePort {
+        port: 6669,
+        proto: Proto::Tcp,
+        name: "IRC / C2",
+        severity: Severity::Medium,
+        note_zh: "IRC 常用于僵尸网络 C2",
+        note_en: "IRC is used for botnet C2",
+    },
 ];
 
 /// The risk catalog entry for a (port, protocol) endpoint, if any.
 pub fn lookup(port: u16, proto: &str) -> Option<&'static RiskPort> {
-    RISK_PORTS.iter().find(|p| p.port == port && p.proto.matches(proto))
+    RISK_PORTS
+        .iter()
+        .find(|p| p.port == port && p.proto.matches(proto))
 }
 
 pub fn by_key(key: &str) -> Option<&'static RiskPort> {
@@ -451,7 +537,11 @@ pub fn malware(port: u16) -> Option<&'static MalwarePort> {
 
 /// Ports of the shield list for one transport ("TCP" or "UDP"), sorted and unique.
 pub fn shield_ports(proto: &str) -> Vec<u16> {
-    let mut v: Vec<u16> = RISK_PORTS.iter().filter(|p| p.shield && p.proto.matches(proto)).map(|p| p.port).collect();
+    let mut v: Vec<u16> = RISK_PORTS
+        .iter()
+        .filter(|p| p.shield && p.proto.matches(proto))
+        .map(|p| p.port)
+        .collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -459,7 +549,11 @@ pub fn shield_ports(proto: &str) -> Vec<u16> {
 
 /// Ports of the shield list as a comma separated string for `INetFwRule::LocalPorts`.
 pub fn shield_port_list(proto: &str) -> String {
-    shield_ports(proto).iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")
+    shield_ports(proto)
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Grouping / name prefix of the firewall rules NetSafe creates.
@@ -480,7 +574,10 @@ pub fn rule_names(all_profiles: bool) -> [&'static str; 2] {
 
 /// Is this one of the firewall rules NetSafe itself creates?
 pub fn is_shield_rule(name: &str) -> bool {
-    name == RULE_PUBLIC_TCP || name == RULE_PUBLIC_UDP || name == RULE_ALL_TCP || name == RULE_ALL_UDP
+    name == RULE_PUBLIC_TCP
+        || name == RULE_PUBLIC_UDP
+        || name == RULE_ALL_TCP
+        || name == RULE_ALL_UDP
 }
 
 #[cfg(test)]

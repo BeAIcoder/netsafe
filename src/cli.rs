@@ -78,6 +78,9 @@ pub struct ScanArgs {
     /// Exit code 1 when any risk (notes not counted) is found.
     #[arg(long, help = ts!("发现风险时退出码为 1（不含提示项）", "Exit code 1 when any risk is found (notes not counted)"))]
     pub fail_on_risk: bool,
+    /// Mask host name, user name and IPv4 addresses in the written report (safe to share).
+    #[arg(long, help = ts!("脱敏导出：报告中隐藏主机名、用户名与 IPv4 地址", "Redact the report: mask host name, user name and IPv4 addresses"))]
+    pub redact: bool,
 }
 
 #[derive(Args, Debug)]
@@ -123,6 +126,9 @@ pub struct ReportArgs {
     /// Where to write report.html (default: next to the JSON).
     #[arg(long, value_name = "DIR", help = ts!("网页报告输出目录（默认与 JSON 同目录）", "Directory for report.html (default: next to the JSON)"))]
     pub out: Option<PathBuf>,
+    /// Write redacted copies (report.redacted.html + report.redacted.json) instead of report.html.
+    #[arg(long, help = ts!("输出脱敏副本 report.redacted.html / report.redacted.json（不覆盖原报告）", "Write redacted copies report.redacted.html / report.redacted.json (does not overwrite the original)"))]
+    pub redact: bool,
 }
 
 /// Exit code of the process.
@@ -177,7 +183,13 @@ fn gui() -> Result<i32> {
 
 #[cfg(not(feature = "gui"))]
 fn gui() -> Result<i32> {
-    bail!("{}", t!("此构建不含图形界面，请使用子命令 scan / fix / undo。", "This build has no graphical interface; use the subcommands scan / fix / undo."));
+    bail!(
+        "{}",
+        t!(
+            "此构建不含图形界面，请使用子命令 scan / fix / undo。",
+            "This build has no graphical interface; use the subcommands scan / fix / undo."
+        )
+    );
 }
 
 fn scan(a: ScanArgs) -> Result<i32> {
@@ -192,7 +204,12 @@ fn scan(a: ScanArgs) -> Result<i32> {
     };
     let console = !a.json && !a.quiet;
     logging::init(Some(&dir), console, a.verbose);
-    let opts = ScanOptions { lookback_days: a.days, deep: a.deep, fast: a.fast };
+    let opts = ScanOptions {
+        lookback_days: a.days,
+        deep: a.deep,
+        fast: a.fast,
+        cancel: None,
+    };
     let progress: SharedProgress = Arc::new(Mutex::new(Progress::new()));
     let (tx, rx) = mpsc::channel::<Event>();
     let p2 = progress.clone();
@@ -223,12 +240,17 @@ fn scan(a: ScanArgs) -> Result<i32> {
     match worker.join() {
         Ok(Ok(())) => {}
         Ok(Err(e)) => fatal = Some(e),
-        Err(_) => fatal = Some(t!("体检线程异常退出", "the scan thread aborted").into()),
+        Err(_) => fatal = Some(t!("体检线程异常退出", "the scan thread aborted")),
     }
     if let Some(e) = fatal {
         bail!("{e}");
     }
     let report = report.context("the scan produced no report")?;
+    let report = if a.redact {
+        report::redact(&report)
+    } else {
+        report
+    };
 
     let files = report::write_all(&dir, &report)?;
     if a.json {
@@ -262,13 +284,23 @@ fn print_summary(report: &ScanReport) {
     );
     println!(
         "{} {}   {} {}   {} {}   {} {}   {} {}",
-        t!("严重", "Critical"), report.count(Severity::Critical),
-        t!("高危", "High"), report.count(Severity::High),
-        t!("中危", "Medium"), report.count(Severity::Medium),
-        t!("低危", "Low"), report.count(Severity::Low),
-        t!("提示", "Info"), report.count(Severity::Info)
+        t!("严重", "Critical"),
+        report.count(Severity::Critical),
+        t!("高危", "High"),
+        report.count(Severity::High),
+        t!("中危", "Medium"),
+        report.count(Severity::Medium),
+        t!("低危", "Low"),
+        report.count(Severity::Low),
+        t!("提示", "Info"),
+        report.count(Severity::Info)
     );
-    for f in report.sorted_findings().iter().filter(|f| f.severity <= Severity::Medium).take(40) {
+    for f in report
+        .sorted_findings()
+        .iter()
+        .filter(|f| f.severity <= Severity::Medium)
+        .take(40)
+    {
         println!("  [{}] {}", f.severity.name(), f.title);
     }
 }
@@ -282,6 +314,13 @@ fn rerender(a: ReportArgs) -> Result<i32> {
         _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
     std::fs::create_dir_all(&dir)?;
+    if a.redact {
+        let files = report::write_redacted(&dir, &report)?;
+        for f in files {
+            println!("{} {}", t!("脱敏报告:", "Redacted report:"), f.display());
+        }
+        return Ok(0);
+    }
     let path = report::write_html(&dir, &report)?;
     println!("{} {}", t!("报告:", "Report:"), path.display());
     Ok(0)

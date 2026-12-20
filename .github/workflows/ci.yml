@@ -14,9 +14,20 @@ jobs:
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (core + CLI, without GUI)
+        run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
+
+      - name: Clippy (GUI + CLI)
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Check (core + CLI, without GUI)
         run: cargo check --no-default-features --locked
@@ -31,5 +42,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NetSafe-windows-x64
-          path: target/release/NetSafe.exe
+          path: |
+            target/release/NetSafe.exe
+            target/release/netsafe-cli.exe
           if-no-files-found: error
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit dependencies (RustSec advisories)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

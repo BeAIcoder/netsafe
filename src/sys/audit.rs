@@ -3,8 +3,8 @@
 use anyhow::{anyhow, Context, Result};
 use windows::core::{Error as WinError, GUID};
 use windows::Win32::Security::Authentication::Identity::{
-    AuditEnumerateSubCategories, AuditFree, AuditLookupSubCategoryNameW, AuditQuerySystemPolicy, AuditSetSystemPolicy,
-    AUDIT_POLICY_INFORMATION,
+    AuditEnumerateSubCategories, AuditFree, AuditLookupSubCategoryNameW, AuditQuerySystemPolicy,
+    AuditSetSystemPolicy, AUDIT_POLICY_INFORMATION,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -25,12 +25,26 @@ fn last_error(what: &str) -> anyhow::Error {
 fn guid_text(g: &GUID) -> String {
     format!(
         "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
-        g.data1, g.data2, g.data3, g.data4[0], g.data4[1], g.data4[2], g.data4[3], g.data4[4], g.data4[5], g.data4[6], g.data4[7]
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7]
     )
 }
 
 fn guid_parse(s: &str) -> Option<GUID> {
-    let hex: String = s.trim_matches(|c| c == '{' || c == '}').chars().filter(|c| *c != '-').collect();
+    let hex: String = s
+        .trim_matches(|c| c == '{' || c == '}')
+        .chars()
+        .filter(|c| *c != '-')
+        .collect();
     let v = u128::from_str_radix(&hex, 16).ok()?;
     Some(GUID::from_u128(v))
 }
@@ -60,7 +74,9 @@ pub fn query() -> Result<Vec<AuditRule>> {
             return Err(last_error("AuditEnumerateSubCategories"));
         }
         if n == 0 || subs.is_null() {
-            return Err(anyhow!("AuditEnumerateSubCategories returned no subcategories"));
+            return Err(anyhow!(
+                "AuditEnumerateSubCategories returned no subcategories"
+            ));
         }
         let guids: Vec<GUID> = std::slice::from_raw_parts(subs, n as usize).to_vec();
         AuditFree(subs as *const _);
@@ -71,7 +87,11 @@ pub fn query() -> Result<Vec<AuditRule>> {
         let mut out = Vec::with_capacity(guids.len());
         for i in 0..guids.len() {
             let p = &*pol.add(i);
-            out.push(AuditRule { guid: guid_text(&p.AuditSubCategoryGuid), name: subcategory_name(&p.AuditSubCategoryGuid), mode: p.AuditingInformation });
+            out.push(AuditRule {
+                guid: guid_text(&p.AuditSubCategoryGuid),
+                name: subcategory_name(&p.AuditSubCategoryGuid),
+                mode: p.AuditingInformation,
+            });
         }
         AuditFree(pol as *const _);
         out.sort_by(|a, b| a.guid.cmp(&b.guid));
@@ -89,7 +109,11 @@ pub fn set(rules: &[(String, u32)]) -> Result<()> {
         .iter()
         .map(|(g, m)| {
             let guid = guid_parse(g).with_context(|| format!("bad subcategory GUID {g}"))?;
-            Ok(AUDIT_POLICY_INFORMATION { AuditSubCategoryGuid: guid, AuditingInformation: *m, AuditCategoryGuid: GUID::zeroed() })
+            Ok(AUDIT_POLICY_INFORMATION {
+                AuditSubCategoryGuid: guid,
+                AuditingInformation: *m,
+                AuditCategoryGuid: GUID::zeroed(),
+            })
         })
         .collect::<Result<_>>()?;
     if !unsafe { AuditSetSystemPolicy(&pols) } {
@@ -119,8 +143,12 @@ mod tests {
     #[test]
     fn queries_the_policy() {
         let rules = query().expect("audit policy");
-        assert_eq!(rules.len(), 60, "every current Windows has 60 audit subcategories");
-        assert!(rules.iter().all(|r | r.name.len() > 0 && r.mode <= 3));
+        assert_eq!(
+            rules.len(),
+            60,
+            "every current Windows has 60 audit subcategories"
+        );
+        assert!(rules.iter().all(|r| !r.name.is_empty() && r.mode <= 3));
         let g = &rules[0].guid;
         assert_eq!(mode_of(g), Some(rules[0].mode));
         assert!(guid_parse("nope").is_none());

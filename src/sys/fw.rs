@@ -6,7 +6,7 @@
 //! object and journaling a selector + the new state lets undo find exactly the rule that was
 //! changed.
 use anyhow::{anyhow, bail, Result};
-use windows::core::{BSTR, GUID, Interface};
+use windows::core::{Interface, BSTR, GUID};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, NET_FW_ACTION_ALLOW, NET_FW_ACTION_BLOCK, NET_FW_PROFILE2_ALL,
@@ -83,7 +83,12 @@ impl FwRule {
     /// Remote side is limited to the local subnet(s).
     pub fn remote_is_local_subnet_only(&self) -> bool {
         let r = self.remote_addresses.trim();
-        !r.is_empty() && r.split(',').all(|p| p.trim().eq_ignore_ascii_case("LocalSubnet") || p.trim().eq_ignore_ascii_case("LocalSubnet4") || p.trim().eq_ignore_ascii_case("LocalSubnet6"))
+        !r.is_empty()
+            && r.split(',').all(|p| {
+                p.trim().eq_ignore_ascii_case("LocalSubnet")
+                    || p.trim().eq_ignore_ascii_case("LocalSubnet4")
+                    || p.trim().eq_ignore_ascii_case("LocalSubnet6")
+            })
     }
 
     /// Number of TCP/UDP ports the rule opens (rough; `*` counts as all).
@@ -92,13 +97,26 @@ impl FwRule {
         if self.protocol != 6 && self.protocol != 17 {
             return 0;
         }
-        if p.is_empty() || p == "*" || p.eq_ignore_ascii_case("Any") || p.eq_ignore_ascii_case("RPC") || p.eq_ignore_ascii_case("RPC-EPMap") || p.eq_ignore_ascii_case("IPHTTPS") {
+        if p.is_empty()
+            || p == "*"
+            || p.eq_ignore_ascii_case("Any")
+            || p.eq_ignore_ascii_case("RPC")
+            || p.eq_ignore_ascii_case("RPC-EPMap")
+            || p.eq_ignore_ascii_case("IPHTTPS")
+        {
             return 65536;
         }
-        p.split(',').map(|part| match part.trim().split_once('-') {
-            Some((a, b)) => b.parse::<usize>().unwrap_or(1).saturating_sub(a.parse::<usize>().unwrap_or(1)) + 1,
-            None => 1,
-        }).sum()
+        p.split(',')
+            .map(|part| match part.trim().split_once('-') {
+                Some((a, b)) => {
+                    b.parse::<usize>()
+                        .unwrap_or(1)
+                        .saturating_sub(a.parse::<usize>().unwrap_or(1))
+                        + 1
+                }
+                None => 1,
+            })
+            .sum()
     }
 }
 
@@ -116,10 +134,22 @@ pub struct RuleSelector {
 
 impl RuleSelector {
     pub fn of(r: &FwRule) -> RuleSelector {
-        RuleSelector { name: r.name.clone(), description: r.description.clone(), app: r.app.clone(), protocol: r.protocol, local_ports: r.local_ports.clone(), inbound: r.inbound }
+        RuleSelector {
+            name: r.name.clone(),
+            description: r.description.clone(),
+            app: r.app.clone(),
+            protocol: r.protocol,
+            local_ports: r.local_ports.clone(),
+            inbound: r.inbound,
+        }
     }
     pub fn matches(&self, r: &FwRule) -> bool {
-        r.name == self.name && r.description == self.description && r.app == self.app && r.protocol == self.protocol && r.local_ports == self.local_ports && r.inbound == self.inbound
+        r.name == self.name
+            && r.description == self.description
+            && r.app == self.app
+            && r.protocol == self.protocol
+            && r.local_ports == self.local_ports
+            && r.inbound == self.inbound
     }
 }
 
@@ -176,9 +206,13 @@ fn read_rule(r: &INetFwRule) -> FwRule {
         remote_ports: s!(RemotePorts),
         local_addresses: s!(LocalAddresses),
         remote_addresses: s!(RemoteAddresses),
-        inbound: unsafe { r.Direction() }.map(|d| d == NET_FW_RULE_DIR_IN).unwrap_or(false),
+        inbound: unsafe { r.Direction() }
+            .map(|d| d == NET_FW_RULE_DIR_IN)
+            .unwrap_or(false),
         enabled: b!(Enabled),
-        allow: unsafe { r.Action() }.map(|a| a == NET_FW_ACTION_ALLOW).unwrap_or(false),
+        allow: unsafe { r.Action() }
+            .map(|a| a == NET_FW_ACTION_ALLOW)
+            .unwrap_or(false),
         profiles: unsafe { r.Profiles() }.unwrap_or(0),
         edge_traversal: b!(EdgeTraversal),
     }
@@ -195,30 +229,36 @@ fn rule_state(r: &INetFwRule) -> RuleState {
 
 fn set_enabled_obj(r: &INetFwRule, on: bool) -> Result<()> {
     // Firewall COM treats only VARIANT_TRUE (-1) as true; 1 is stored as false.
-    unsafe { r.SetEnabled(VARIANT_BOOL(if on { -1 } else { 0 })) }.map_err(|e| anyhow!("SetEnabled: {e}"))
+    unsafe { r.SetEnabled(VARIANT_BOOL(if on { -1 } else { 0 })) }
+        .map_err(|e| anyhow!("SetEnabled: {e}"))
 }
 fn set_profiles_obj(r: &INetFwRule, profiles: i32) -> Result<()> {
     unsafe { r.SetProfiles(profiles) }.map_err(|e| anyhow!("SetProfiles: {e}"))
 }
 fn set_remote_obj(r: &INetFwRule, addrs: &str) -> Result<()> {
-    unsafe { r.SetRemoteAddresses(&BSTR::from(addrs)) }.map_err(|e| anyhow!("SetRemoteAddresses: {e}"))
+    unsafe { r.SetRemoteAddresses(&BSTR::from(addrs)) }
+        .map_err(|e| anyhow!("SetRemoteAddresses: {e}"))
 }
 
 impl Fw {
     /// COM must be initialised on the calling thread (the engine's workers do that).
     pub fn open() -> Result<Fw> {
-        let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&CLSID_POLICY2, None, CLSCTX_INPROC_SERVER) }
-            .map_err(|e| anyhow!("firewall policy: {e}"))?;
+        let policy: INetFwPolicy2 =
+            unsafe { CoCreateInstance(&CLSID_POLICY2, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|e| anyhow!("firewall policy: {e}"))?;
         Ok(Fw { policy })
     }
 
     /// Bitmask of the profiles that are active on this machine right now.
     pub fn current_profiles(&self) -> Result<i32> {
-        unsafe { self.policy.CurrentProfileTypes() }.map_err(|e| anyhow!("CurrentProfileTypes: {e}"))
+        unsafe { self.policy.CurrentProfileTypes() }
+            .map_err(|e| anyhow!("CurrentProfileTypes: {e}"))
     }
 
     pub fn firewall_enabled(&self, p: i32) -> Result<bool> {
-        unsafe { self.policy.get_FirewallEnabled(profile(p)) }.map(|b| b.as_bool()).map_err(|e| anyhow!("FirewallEnabled: {e}"))
+        unsafe { self.policy.get_FirewallEnabled(profile(p)) }
+            .map(|b| b.as_bool())
+            .map_err(|e| anyhow!("FirewallEnabled: {e}"))
     }
 
     /// `true` = block by default (the safe default), `false` = allow inbound unless a rule blocks.
@@ -236,9 +276,12 @@ impl Fw {
     }
 
     pub fn is_rule_group_enabled(&self, group: &str) -> Result<bool> {
-        unsafe { self.policy.IsRuleGroupEnabled(NET_FW_PROFILE2_ALL.0, &BSTR::from(group)) }
-            .map(|b| b.as_bool())
-            .map_err(|e| anyhow!("IsRuleGroupEnabled: {e}"))
+        unsafe {
+            self.policy
+                .IsRuleGroupEnabled(NET_FW_PROFILE2_ALL.0, &BSTR::from(group))
+        }
+        .map(|b| b.as_bool())
+        .map_err(|e| anyhow!("IsRuleGroupEnabled: {e}"))
     }
 
     /// Every rule with its COM object (all profiles, enabled or not).
@@ -258,7 +301,11 @@ impl Fw {
             let rule = unsafe {
                 let inner = &*item[0].Anonymous.Anonymous;
                 let vt = inner.vt.0;
-                let ptr = if vt == 13 || vt == 9 { (*inner.Anonymous.punkVal).clone() } else { None };
+                let ptr = if vt == 13 || vt == 9 {
+                    (*inner.Anonymous.punkVal).clone()
+                } else {
+                    None
+                };
                 ptr.and_then(|p| p.cast::<INetFwRule>().ok())
             };
             if let Some(r) = rule {
@@ -275,18 +322,34 @@ impl Fw {
 
     /// Rule objects whose selector matches (used by undo).
     pub fn find_objects(&self, sel: &RuleSelector) -> Result<Vec<(FwRule, INetFwRule)>> {
-        Ok(self.rules_obj()?.into_iter().filter(|(r, _)| sel.matches(r)).collect())
+        Ok(self
+            .rules_obj()?
+            .into_iter()
+            .filter(|(r, _)| sel.matches(r))
+            .collect())
     }
 
     /// All rules (enabled or not) with exactly this display name.
     pub fn find_named(&self, name: &str) -> Result<Vec<FwRule>> {
-        Ok(self.rules()?.into_iter().filter(|r| r.name == name).collect())
+        Ok(self
+            .rules()?
+            .into_iter()
+            .filter(|r| r.name == name)
+            .collect())
     }
 
     /// Creates an inbound block rule if it does not exist yet. Returns `true` when the rule was
     /// added, `false` when an identical rule already exists. A rule with the same name but
     /// different settings is never overwritten: that returns an error instead.
-    pub fn ensure_block_rule(&self, name: &str, description: &str, group: &str, protocol: i32, local_ports: &str, profiles: i32) -> Result<bool> {
+    pub fn ensure_block_rule(
+        &self,
+        name: &str,
+        description: &str,
+        group: &str,
+        protocol: i32,
+        local_ports: &str,
+        profiles: i32,
+    ) -> Result<bool> {
         let exists = |r: &FwRule| -> bool {
             r.name == name
                 && r.group == group
@@ -329,7 +392,17 @@ impl Fw {
         unsafe { rules.Add(&rule) }.map_err(|e| anyhow!("add firewall rule {name:?}: {e}"))?;
         let after = self.find_named(name)?;
         if after.len() != 1 || !exists(&after[0]) {
-            bail!("firewall rule {name:?}: read-back after Add does not match ({:?})", after.first().map(|r| (r.group.clone(), r.protocol, r.local_ports.clone(), r.profiles, r.enabled, r.allow)));
+            bail!(
+                "firewall rule {name:?}: read-back after Add does not match ({:?})",
+                after.first().map(|r| (
+                    r.group.clone(),
+                    r.protocol,
+                    r.local_ports.clone(),
+                    r.profiles,
+                    r.enabled,
+                    r.allow
+                ))
+            );
         }
         Ok(true)
     }
@@ -348,7 +421,8 @@ impl Fw {
             if self.find_named(name)?.is_empty() {
                 break;
             }
-            unsafe { rules.Remove(&BSTR::from(name)) }.map_err(|e| anyhow!("remove firewall rule {name:?}: {e}"))?;
+            unsafe { rules.Remove(&BSTR::from(name)) }
+                .map_err(|e| anyhow!("remove firewall rule {name:?}: {e}"))?;
         }
         let left = self.find_named(name)?.len();
         if left != 0 {
@@ -358,12 +432,21 @@ impl Fw {
     }
 
     pub fn set_profile_enabled(&self, p: i32, on: bool) -> Result<()> {
-        unsafe { self.policy.put_FirewallEnabled(profile(p), VARIANT_BOOL(on as i16)) }.map_err(|e| anyhow!("put_FirewallEnabled: {e}"))
+        unsafe {
+            self.policy
+                .put_FirewallEnabled(profile(p), VARIANT_BOOL(on as i16))
+        }
+        .map_err(|e| anyhow!("put_FirewallEnabled: {e}"))
     }
 
     pub fn set_default_inbound_block(&self, p: i32, block: bool) -> Result<()> {
-        let action = if block { NET_FW_ACTION_BLOCK } else { NET_FW_ACTION_ALLOW };
-        unsafe { self.policy.put_DefaultInboundAction(profile(p), action) }.map_err(|e| anyhow!("put_DefaultInboundAction: {e}"))
+        let action = if block {
+            NET_FW_ACTION_BLOCK
+        } else {
+            NET_FW_ACTION_ALLOW
+        };
+        unsafe { self.policy.put_DefaultInboundAction(profile(p), action) }
+            .map_err(|e| anyhow!("put_DefaultInboundAction: {e}"))
     }
 
     /// Restores a journaled change: finds the rule by selector (preferring the one whose current
@@ -376,9 +459,19 @@ impl Fw {
         let want_new = |r: &FwRule| -> bool {
             ch.new_enabled.map(|e| r.enabled == e).unwrap_or(true)
                 && ch.new_profiles.map(|p| r.profiles == p).unwrap_or(true)
-                && ch.new_remote.as_ref().map(|s| &r.remote_addresses == s).unwrap_or(true)
+                && ch
+                    .new_remote
+                    .as_ref()
+                    .map(|s| &r.remote_addresses == s)
+                    .unwrap_or(true)
         };
-        let chosen = cands.iter().find(|(r, _)| want_new(r)).or_else(|| if cands.len() == 1 { Some(&cands[0]) } else { None });
+        let chosen = cands.iter().find(|(r, _)| want_new(r)).or_else(|| {
+            if cands.len() == 1 {
+                Some(&cands[0])
+            } else {
+                None
+            }
+        });
         let Some((_, obj)) = chosen else {
             return Err(anyhow!("rule {:?}: {} candidates with the same identity and none matches the state the fix left behind", ch.selector.name, cands.len()));
         };
@@ -387,15 +480,27 @@ impl Fw {
         set_remote_obj(obj, &ch.old.remote_addresses)?;
         let after = rule_state(obj);
         if after != ch.old {
-            return Err(anyhow!("rule {:?}: read-back differs after restore", ch.old.name));
+            return Err(anyhow!(
+                "rule {:?}: read-back differs after restore",
+                ch.old.name
+            ));
         }
-        Ok(format!("firewall rule restored: {} [enabled={}, profiles={}, remote={:?}]", ch.old.name, ch.old.enabled, ch.old.profiles, ch.old.remote_addresses))
+        Ok(format!(
+            "firewall rule restored: {} [enabled={}, profiles={}, remote={:?}]",
+            ch.old.name, ch.old.enabled, ch.old.profiles, ch.old.remote_addresses
+        ))
     }
 }
 
 /// Applies new values to one enumerated rule object and returns the journal entry, or `None` when
 /// the rule already has the wanted state.
-pub fn change_rule(r: &FwRule, obj: &INetFwRule, enabled: Option<bool>, profiles: Option<i32>, remote: Option<&str>) -> Result<Option<RuleChange>> {
+pub fn change_rule(
+    r: &FwRule,
+    obj: &INetFwRule,
+    enabled: Option<bool>,
+    profiles: Option<i32>,
+    remote: Option<&str>,
+) -> Result<Option<RuleChange>> {
     let old = rule_state(obj);
     let mut want = old.clone();
     if let Some(e) = enabled {
@@ -423,14 +528,37 @@ pub fn change_rule(r: &FwRule, obj: &INetFwRule, enabled: Option<bool>, profiles
     if after != want {
         return Err(anyhow!("rule {:?}: read-back differs after change", r.name));
     }
-    let new_enabled = if want.enabled != old.enabled { Some(want.enabled) } else { None };
-    let new_profiles = if want.profiles != old.profiles { Some(want.profiles) } else { None };
-    let new_remote = if want.remote_addresses != old.remote_addresses { Some(want.remote_addresses.clone()) } else { None };
-    Ok(Some(RuleChange { selector: RuleSelector::of(r), old, new_enabled, new_profiles, new_remote }))
+    let new_enabled = if want.enabled != old.enabled {
+        Some(want.enabled)
+    } else {
+        None
+    };
+    let new_profiles = if want.profiles != old.profiles {
+        Some(want.profiles)
+    } else {
+        None
+    };
+    let new_remote = if want.remote_addresses != old.remote_addresses {
+        Some(want.remote_addresses.clone())
+    } else {
+        None
+    };
+    Ok(Some(RuleChange {
+        selector: RuleSelector::of(r),
+        old,
+        new_enabled,
+        new_profiles,
+        new_remote,
+    }))
 }
 
 /// Human readable description of an intended change (for dry-run logs).
-pub fn describe_change(r: &FwRule, enabled: Option<bool>, profiles: Option<i32>, remote: Option<&str>) -> String {
+pub fn describe_change(
+    r: &FwRule,
+    enabled: Option<bool>,
+    profiles: Option<i32>,
+    remote: Option<&str>,
+) -> String {
     let mut parts = Vec::new();
     if let Some(e) = enabled {
         if e != r.enabled {
@@ -447,7 +575,15 @@ pub fn describe_change(r: &FwRule, enabled: Option<bool>, profiles: Option<i32>,
             parts.push(format!("remote {:?}→{rm:?}", r.remote_addresses));
         }
     }
-    format!("firewall rule {:?}: {}", r.name, if parts.is_empty() { "no change".to_string() } else { parts.join(", ") })
+    format!(
+        "firewall rule {:?}: {}",
+        r.name,
+        if parts.is_empty() {
+            "no change".to_string()
+        } else {
+            parts.join(", ")
+        }
+    )
 }
 
 #[cfg(test)]
@@ -482,7 +618,9 @@ mod tests {
         let cur = fw.current_profiles().expect("current profiles");
         assert!(cur != 0);
         assert!(fw.firewall_enabled(PROFILE_PUBLIC).expect("public enabled"));
-        assert!(fw.default_inbound_blocked(PROFILE_PUBLIC).expect("default inbound"));
+        assert!(fw
+            .default_inbound_blocked(PROFILE_PUBLIC)
+            .expect("default inbound"));
         let objs = fw.rules_obj().expect("rules");
         assert!(objs.len() > 100, "{} rules", objs.len());
         assert!(objs.iter().any(|(r, _)| r.inbound && r.enabled && r.allow));

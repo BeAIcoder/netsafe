@@ -118,7 +118,12 @@ impl Val {
         }
         let n = |a: usize, b: usize| s[a..b].parse::<i32>().ok();
         let date = NaiveDate::from_ymd_opt(n(0, 4)?, (n(4, 6)?) as u32, (n(6, 8)?) as u32)?;
-        let time = chrono::NaiveTime::from_hms_micro_opt((n(8, 10)?) as u32, (n(10, 12)?) as u32, (n(12, 14)?) as u32, 0)?;
+        let time = chrono::NaiveTime::from_hms_micro_opt(
+            (n(8, 10)?) as u32,
+            (n(10, 12)?) as u32,
+            (n(12, 14)?) as u32,
+            0,
+        )?;
         Some(NaiveDateTime::new(date, time))
     }
 }
@@ -146,7 +151,9 @@ pub trait RowExt {
 impl RowExt for Row {
     fn get_val(&self, key: &str) -> Option<&Val> {
         // WMI property names are case-insensitive
-        self.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+        self.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v)
     }
     fn s(&self, key: &str) -> Option<String> {
         self.get_val(key).and_then(|v| v.s())
@@ -199,17 +206,27 @@ impl Wmi {
 
     /// Opens the namespace; also initialises COM for the calling thread (first use per thread).
     pub fn ns(namespace: &str) -> Result<Wmi> {
-        let con = WMIConnection::with_namespace_path(namespace).map_err(|e| anyhow!("WMI {namespace}: {e}"))?;
+        let con = WMIConnection::with_namespace_path(namespace)
+            .map_err(|e| anyhow!("WMI {namespace}: {e}"))?;
         Ok(Wmi { con })
     }
 
     /// Runs a WQL query. The error carries the query for the debug log.
     pub fn query(&self, wql: &str) -> Result<Vec<Row>> {
         let t0 = std::time::Instant::now();
-        let rows: Vec<std::collections::HashMap<String, Variant>> =
-            self.con.raw_query(wql).map_err(|e| anyhow!("WQL failed ({wql}): {e}"))?;
-        tracing::debug!(ms = t0.elapsed().as_millis() as u64, rows = rows.len(), "wql ok: {wql}");
-        Ok(rows.into_iter().map(|r| r.into_iter().map(|(k, v)| (k, cv(v))).collect()).collect())
+        let rows: Vec<std::collections::HashMap<String, Variant>> = self
+            .con
+            .raw_query(wql)
+            .map_err(|e| anyhow!("WQL failed ({wql}): {e}"))?;
+        tracing::debug!(
+            ms = t0.elapsed().as_millis() as u64,
+            rows = rows.len(),
+            "wql ok: {wql}"
+        );
+        Ok(rows
+            .into_iter()
+            .map(|r| r.into_iter().map(|(k, v)| (k, cv(v))).collect())
+            .collect())
     }
 
     /// First row of a query, if any.
@@ -237,7 +254,13 @@ pub fn query_ns(namespace: &str, wql: &str) -> Result<Vec<Row>> {
 
 /// UNIX seconds -> local date-time string.
 pub fn unix_to_local(secs: u64) -> String {
-    chrono::DateTime::from_timestamp(secs as i64, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+    chrono::DateTime::from_timestamp(secs as i64, 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -247,7 +270,10 @@ mod tests {
     #[test]
     fn dmtf_datetime() {
         let v = Val::S("20261211095228.500000+480".into());
-        assert_eq!(v.dt().unwrap().format("%Y-%m-%d %H:%M:%S").to_string(), "2026-12-11 09:52:28");
+        assert_eq!(
+            v.dt().unwrap().format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-12-11 09:52:28"
+        );
         assert!(Val::S("20261211".into()).dt().is_none());
     }
 

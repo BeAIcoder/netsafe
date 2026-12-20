@@ -16,8 +16,9 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Security::Cryptography::{
-    BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
-    BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
+    BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash,
+    BCryptHashData, BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE,
+    BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
 };
 
 use crate::paths;
@@ -63,7 +64,12 @@ fn nt_err(what: &str, st: windows::Win32::Foundation::NTSTATUS) -> anyhow::Error
 pub fn sha256_bytes(data: &[u8]) -> Result<String> {
     unsafe {
         let mut alg = BCRYPT_ALG_HANDLE::default();
-        let st = BCryptOpenAlgorithmProvider(&mut alg, w!("SHA256"), PCWSTR::null(), BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0));
+        let st = BCryptOpenAlgorithmProvider(
+            &mut alg,
+            w!("SHA256"),
+            PCWSTR::null(),
+            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+        );
         if st.0 < 0 {
             return Err(nt_err("BCryptOpenAlgorithmProvider", st));
         }
@@ -75,7 +81,11 @@ pub fn sha256_bytes(data: &[u8]) -> Result<String> {
         }
         let st1 = BCryptHashData(hash, data, 0);
         let mut out = [0u8; 32];
-        let st2 = if st1.0 >= 0 { BCryptFinishHash(hash, &mut out, 0) } else { st1 };
+        let st2 = if st1.0 >= 0 {
+            BCryptFinishHash(hash, &mut out, 0)
+        } else {
+            st1
+        };
         let _ = BCryptDestroyHash(hash);
         let _ = BCryptCloseAlgorithmProvider(alg, 0);
         if st2.0 < 0 {
@@ -90,7 +100,12 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     unsafe {
         let mut alg = BCRYPT_ALG_HANDLE::default();
-        let st = BCryptOpenAlgorithmProvider(&mut alg, w!("SHA256"), PCWSTR::null(), BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0));
+        let st = BCryptOpenAlgorithmProvider(
+            &mut alg,
+            w!("SHA256"),
+            PCWSTR::null(),
+            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+        );
         if st.0 < 0 {
             return Err(nt_err("BCryptOpenAlgorithmProvider", st));
         }
@@ -155,7 +170,9 @@ fn list_files(dir: &Path, recursive: bool, limit: usize, out: &mut BTreeSet<Path
     let mut stack = vec![dir.to_path_buf()];
     let mut n = 0usize;
     while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for e in rd.flatten() {
             let p = e.path();
             let Ok(ft) = e.file_type() else { continue };
@@ -180,8 +197,18 @@ pub fn watched_dirs() -> Vec<(PathBuf, bool, usize)> {
     // (directory, recursive, max files)
     let win = sysinfo::windows_dir();
     let mut dirs: Vec<(PathBuf, bool, usize)> = Vec::new();
-    dirs.push((PathBuf::from(&win).join(r"System32\drivers\etc"), false, 100));
-    dirs.push((PathBuf::from(sysinfo::expand_env(r"%ProgramData%\Microsoft\Windows\Start Menu\Programs\StartUp")), false, 200));
+    dirs.push((
+        PathBuf::from(&win).join(r"System32\drivers\etc"),
+        false,
+        100,
+    ));
+    dirs.push((
+        PathBuf::from(sysinfo::expand_env(
+            r"%ProgramData%\Microsoft\Windows\Start Menu\Programs\StartUp",
+        )),
+        false,
+        200,
+    ));
     let appdata = sysinfo::expand_env(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup");
     if !appdata.is_empty() {
         dirs.push((PathBuf::from(appdata), false, 200));
@@ -189,10 +216,17 @@ pub fn watched_dirs() -> Vec<(PathBuf, bool, usize)> {
     // Every loaded user's Startup folder.
     let pl = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
     for sid in reg::loaded_user_sids() {
-        if let Some(prof) = reg::get_string_opt(Root::Lm, &format!(r"{pl}\{sid}"), "ProfileImagePath") {
+        if let Some(prof) =
+            reg::get_string_opt(Root::Lm, &format!(r"{pl}\{sid}"), "ProfileImagePath")
+        {
             let prof = sysinfo::expand_env(&prof);
             if !prof.is_empty() {
-                dirs.push((PathBuf::from(prof).join(r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"), false, 200));
+                dirs.push((
+                    PathBuf::from(prof)
+                        .join(r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"),
+                    false,
+                    200,
+                ));
             }
         }
     }
@@ -209,7 +243,7 @@ pub fn watched_files() -> Vec<PathBuf> {
         }
     }
     let mut v: Vec<PathBuf> = set.into_iter().collect();
-    v.sort_by(|a, b| key_of(a).cmp(&key_of(b)));
+    v.sort_by_key(|a| key_of(a));
     v
 }
 
@@ -221,7 +255,14 @@ pub fn collect() -> BTreeMap<String, FileEntry> {
             Ok(h) => {
                 let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
                 let path = p.to_string_lossy().to_string();
-                out.insert(key_of(&p), FileEntry { path, sha256: h, size });
+                out.insert(
+                    key_of(&p),
+                    FileEntry {
+                        path,
+                        sha256: h,
+                        size,
+                    },
+                );
             }
             Err(e) => tracing::debug!("fim: cannot hash {}: {e:#}", p.display()),
         }
@@ -249,7 +290,11 @@ pub fn load_baseline() -> Option<Baseline> {
 
 pub fn create_baseline() -> Result<(usize, PathBuf)> {
     let files = collect();
-    let b = Baseline { version: 1, created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(), files };
+    let b = Baseline {
+        version: 1,
+        created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        files,
+    };
     let path = baseline_path();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -271,7 +316,10 @@ pub fn cli_baseline() -> Result<i32> {
             path = path.display()
         )
     );
-    let dirs = watched_dirs().into_iter().filter(|(d, _, _)| d.is_dir()).count();
+    let dirs = watched_dirs()
+        .into_iter()
+        .filter(|(d, _, _)| d.is_dir())
+        .count();
     println!(
         "{}",
         crate::tf!(
@@ -289,7 +337,9 @@ pub fn diff(old: &BTreeMap<String, FileEntry>, cur: &BTreeMap<String, FileEntry>
     for (k, c) in cur {
         match old.get(k) {
             None => d.added.push(c.clone()),
-            Some(o) if o.sha256 != c.sha256 || o.size != c.size || o.path != c.path => d.modified.push((o.clone(), c.clone())),
+            Some(o) if o.sha256 != c.sha256 || o.size != c.size || o.path != c.path => {
+                d.modified.push((o.clone(), c.clone()))
+            }
             _ => {}
         }
     }
@@ -310,8 +360,14 @@ mod tests {
 
     #[test]
     fn sha256_known_vectors() {
-        assert_eq!(sha256_bytes(b"").unwrap(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(sha256_bytes(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_bytes(b"").unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_bytes(b"abc").unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         // a fresh temp file hashed by both functions agrees
         let p = std::env::temp_dir().join(format!("netsafe-fim-test-{}.txt", std::process::id()));
         std::fs::write(&p, b"hello fim").unwrap();
@@ -321,7 +377,11 @@ mod tests {
     }
 
     fn ent(path: &str, sha: &str, size: u64) -> FileEntry {
-        FileEntry { path: path.into(), sha256: sha.into(), size }
+        FileEntry {
+            path: path.into(),
+            sha256: sha.into(),
+            size,
+        }
     }
 
     #[test]

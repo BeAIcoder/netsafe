@@ -7,8 +7,8 @@ use chrono::{DateTime, NaiveDateTime};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::EventLog::{
-    EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderEventXml,
-    GetNumberOfEventLogRecords, OpenEventLogW, EVT_HANDLE,
+    EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender,
+    EvtRenderEventXml, GetNumberOfEventLogRecords, OpenEventLogW, EVT_HANDLE,
 };
 
 #[derive(Clone, Debug)]
@@ -22,7 +22,9 @@ pub struct EventRecord {
 impl EventRecord {
     fn render(handle: EVT_HANDLE) -> Option<EventRecord> {
         let xml = render_xml(handle)?;
-        let id = element_text(&xml, "EventID").and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
+        let id = element_text(&xml, "EventID")
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
         let time_utc = element_attrs(&xml, "TimeCreated").and_then(|a| attr(&a, "SystemTime"));
         Some(EventRecord { id, time_utc, xml })
     }
@@ -52,13 +54,30 @@ fn wide(s: &str) -> Vec<u16> {
 fn render_xml(handle: EVT_HANDLE) -> Option<String> {
     unsafe {
         let mut needed = 0u32;
-        let _ = EvtRender(None, handle, EvtRenderEventXml.0, 0, None, &mut needed, std::ptr::null_mut());
+        let _ = EvtRender(
+            None,
+            handle,
+            EvtRenderEventXml.0,
+            0,
+            None,
+            &mut needed,
+            std::ptr::null_mut(),
+        );
         if needed < 2 {
             return None;
         }
         let mut buf = vec![0u16; needed as usize / 2 + 1];
         let mut used = 0u32;
-        EvtRender(None, handle, EvtRenderEventXml.0, buf.len() as u32 * 2, Some(buf.as_mut_ptr() as *mut _), &mut used, std::ptr::null_mut()).ok()?;
+        EvtRender(
+            None,
+            handle,
+            EvtRenderEventXml.0,
+            buf.len() as u32 * 2,
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut used,
+            std::ptr::null_mut(),
+        )
+        .ok()?;
         while buf.last() == Some(&0) {
             buf.pop();
         }
@@ -71,12 +90,24 @@ pub fn query(channel: &str, xpath: &str, max: usize) -> Result<Vec<EventRecord>>
     let ch = wide(channel);
     let q = wide(xpath);
     let t0 = std::time::Instant::now();
-    let results = unsafe { EvtQuery(None, PCWSTR(ch.as_ptr()), PCWSTR(q.as_ptr()), EvtQueryChannelPath.0 | EvtQueryReverseDirection.0) };
+    let results = unsafe {
+        EvtQuery(
+            None,
+            PCWSTR(ch.as_ptr()),
+            PCWSTR(q.as_ptr()),
+            EvtQueryChannelPath.0 | EvtQueryReverseDirection.0,
+        )
+    };
     let results = match results {
         Ok(r) => r,
         // No matching event is not an error for the caller.
         Err(e) => {
-            tracing::debug!(channel, xpath, error = format!("{e}"), "event query returned nothing");
+            tracing::debug!(
+                channel,
+                xpath,
+                error = format!("{e}"),
+                "event query returned nothing"
+            );
             return Ok(vec![]);
         }
     };
@@ -102,15 +133,28 @@ pub fn query(channel: &str, xpath: &str, max: usize) -> Result<Vec<EventRecord>>
         }
         let _ = EvtClose(results);
     }
-    tracing::debug!(channel, xpath, n = out.len(), ms = t0.elapsed().as_millis() as u64, "event query");
+    tracing::debug!(
+        channel,
+        xpath,
+        n = out.len(),
+        ms = t0.elapsed().as_millis() as u64,
+        "event query"
+    );
     Ok(out)
 }
 
 /// Time stamp of the oldest event in a channel (how far back the log reaches).
 pub fn oldest_event_time(channel: &str) -> Result<Option<String>> {
     let ch = wide(channel);
-    let results = unsafe { EvtQuery(None, PCWSTR(ch.as_ptr()), PCWSTR(wide("*").as_ptr()), EvtQueryChannelPath.0) }
-        .map_err(|e| anyhow!("EvtQuery {channel}: {e}"))?;
+    let results = unsafe {
+        EvtQuery(
+            None,
+            PCWSTR(ch.as_ptr()),
+            PCWSTR(wide("*").as_ptr()),
+            EvtQueryChannelPath.0,
+        )
+    }
+    .map_err(|e| anyhow!("EvtQuery {channel}: {e}"))?;
     let mut out = None;
     unsafe {
         let mut batch: Vec<isize> = vec![0; 1];
@@ -130,7 +174,8 @@ pub fn oldest_event_time(channel: &str) -> Result<Option<String>> {
 /// Number of records in a classic log such as `Security`.
 pub fn record_count(channel: &str) -> Result<u32> {
     unsafe {
-        let h = OpenEventLogW(PCWSTR::null(), PCWSTR(wide(channel).as_ptr())).map_err(|e| anyhow!("OpenEventLog {channel}: {e}"))?;
+        let h = OpenEventLogW(PCWSTR::null(), PCWSTR(wide(channel).as_ptr()))
+            .map_err(|e| anyhow!("OpenEventLog {channel}: {e}"))?;
         let mut n = 0u32;
         let r = GetNumberOfEventLogRecords(h, &mut n);
         let _ = CloseHandle(h);
@@ -152,13 +197,23 @@ fn xml_unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let after = &rest[i..];
-        let known = [("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&apos;", '\''), ("&amp;", '&')];
+        let known = [
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&quot;", '"'),
+            ("&apos;", '\''),
+            ("&amp;", '&'),
+        ];
         if let Some((ent, c)) = known.iter().find(|(e, _)| after.starts_with(e)) {
             out.push(*c);
             rest = &after[ent.len()..];
         } else if let Some(end) = after.find(';') {
             let body = &after[1..end];
-            let c = if let Some(hex) = body.strip_prefix("#x") { u32::from_str_radix(hex, 16).ok() } else { body.parse::<u32>().ok() };
+            let c = if let Some(hex) = body.strip_prefix("#x") {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                body.parse::<u32>().ok()
+            };
             match c.and_then(char::from_u32) {
                 Some(c) => out.push(c),
                 None => out.push_str(&after[..=end]),
@@ -186,7 +241,11 @@ fn element_attrs(xml: &str, local: &str) -> Option<String> {
         let tag = &xml[lt + 1..gt];
         if !tag.starts_with(['/', '!', '?']) && local_name(tag) == local {
             // the attribute list starts after the (possibly prefixed) element name
-            return Some(tag.split_once(char::is_whitespace).map(|(_, b)| b.to_string()).unwrap_or_default());
+            return Some(
+                tag.split_once(char::is_whitespace)
+                    .map(|(_, b)| b.to_string())
+                    .unwrap_or_default(),
+            );
         }
         i = gt + 1;
     }
@@ -244,7 +303,10 @@ fn data_value(xml: &str, name: Option<&str>) -> Option<String> {
         let gt = xml[lt..].find('>')? + lt;
         let tag = &xml[lt + 1..gt];
         if !tag.starts_with(['/', '!', '?']) && local_name(tag) == "Data" {
-            let body = tag.split_once(char::is_whitespace).map(|(_, b)| b).unwrap_or("");
+            let body = tag
+                .split_once(char::is_whitespace)
+                .map(|(_, b)| b)
+                .unwrap_or("");
             let n = attr(body, "Name");
             let matches = match name {
                 Some(want) => n.as_deref() == Some(want),
@@ -272,17 +334,27 @@ mod tests {
     #[test]
     fn reads_fields_from_event_xml() {
         assert_eq!(element_text(XML, "EventID").as_deref(), Some("4625"));
-        assert_eq!(attr(&element_attrs(XML, "TimeCreated").unwrap(), "SystemTime").as_deref(), Some("2026-12-19T08:40:13.810Z"));
-        assert_eq!(data_value(XML, Some("IpAddress")).as_deref(), Some("10.3.2.9"));
+        assert_eq!(
+            attr(&element_attrs(XML, "TimeCreated").unwrap(), "SystemTime").as_deref(),
+            Some("2026-12-19T08:40:13.810Z")
+        );
+        assert_eq!(
+            data_value(XML, Some("IpAddress")).as_deref(),
+            Some("10.3.2.9")
+        );
         assert_eq!(data_value(XML, Some("LogonType")).as_deref(), Some("3"));
         assert!(data_value(XML, Some("Missing")).is_none());
         assert!(data_value(XML, None).is_none());
-        assert_eq!(xml_unescape("a &amp; b &lt;c&gt; &quot;d&quot; &#xD;"), "a & b <c> \"d\" \r");
+        assert_eq!(
+            xml_unescape("a &amp; b &lt;c&gt; &quot;d&quot; &#xD;"),
+            "a & b <c> \"d\" \r"
+        );
     }
 
     #[test]
     fn queries_the_security_log() {
-        let ev = query("Security", "*[System[(EventID=4624 or EventID=4625)]]", 5).expect("security log");
+        let ev = query("Security", "*[System[(EventID=4624 or EventID=4625)]]", 5)
+            .expect("security log");
         if let Some(e) = ev.first() {
             assert!(matches!(e.id, 4624 | 4625));
             assert!(e.time_utc.is_some());

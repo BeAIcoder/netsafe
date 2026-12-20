@@ -10,12 +10,13 @@ use anyhow::{anyhow, Result};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+    GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
-    GetSecurityDescriptorDacl, LookupAccountSidW, ACL, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
+    GetSecurityDescriptorDacl, LookupAccountSidW, ACL, DACL_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
 };
 
 use super::win_error;
@@ -24,23 +25,28 @@ use super::win_error;
 const FILE_WRITE_DATA: u32 = 0x2;
 const FILE_APPEND_DATA: u32 = 0x4;
 const FILE_WRITE_EA: u32 = 0x10;
-const FILE_EXECUTE: u32 = 0x20;
 const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 const DELETE: u32 = 0x1_0000;
 const READ_CONTROL: u32 = 0x2_0000;
 const WRITE_DAC: u32 = 0x4_0000;
 const WRITE_OWNER: u32 = 0x8_0000;
 const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
-const FILE_GENERIC_READ: u32 = 0x1200_89;
-const FILE_GENERIC_WRITE: u32 = 0x1201_16;
-const FILE_GENERIC_EXECUTE: u32 = 0x1200_A0;
+const FILE_GENERIC_READ: u32 = 0x0012_0089;
+const FILE_GENERIC_WRITE: u32 = 0x0012_0116;
+const FILE_GENERIC_EXECUTE: u32 = 0x0012_00A0;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 const GENERIC_ALL: u32 = 0x1000_0000;
 const GENERIC_EXECUTE: u32 = 0x2000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const GENERIC_READ: u32 = 0x8000_0000;
 /// Any right that lets someone create, change or delete files.
-const WRITE_BITS: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER;
+const WRITE_BITS: u32 = FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_EA
+    | FILE_WRITE_ATTRIBUTES
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER;
 
 const WELL_KNOWN_ADMINS: &str = "S-1-5-32-544";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
@@ -95,10 +101,23 @@ pub fn file_sddl(path: &str) -> Result<String> {
     let p = wide(path);
     let mut sd = PSECURITY_DESCRIPTOR(std::ptr::null_mut());
     let rc = unsafe {
-        GetNamedSecurityInfoW(PCWSTR(p.as_ptr()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, None, None, None, None, &mut sd).0
+        GetNamedSecurityInfoW(
+            PCWSTR(p.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            &mut sd,
+        )
+        .0
     };
     if rc != 0 {
-        return Err(anyhow!("GetNamedSecurityInfo {path}: {}", win_error(rc).message()));
+        return Err(anyhow!(
+            "GetNamedSecurityInfo {path}: {}",
+            win_error(rc).message()
+        ));
     }
     let s = sd_to_sddl(sd);
     free_sd(sd);
@@ -116,8 +135,14 @@ pub fn sd_to_sddl(sd: PSECURITY_DESCRIPTOR) -> Result<String> {
     }
     let mut p = PWSTR::null();
     unsafe {
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut p, None)
-            .map_err(|e| anyhow!("SDDL: {}", e.message()))?;
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut p,
+            None,
+        )
+        .map_err(|e| anyhow!("SDDL: {}", e.message()))?;
         let s = p.to_string().unwrap_or_default();
         LocalFree(Some(HLOCAL(p.0 as *mut _)));
         Ok(s)
@@ -126,7 +151,11 @@ pub fn sd_to_sddl(sd: PSECURITY_DESCRIPTOR) -> Result<String> {
 
 /// Parses the DACL part of an SDDL string.
 pub fn parse(sddl: &str) -> Dacl {
-    let mut d = Dacl { sddl: sddl.to_string(), aces: vec![], null: false };
+    let mut d = Dacl {
+        sddl: sddl.to_string(),
+        aces: vec![],
+        null: false,
+    };
     let section = match dacl_section(sddl) {
         Some(s) => s,
         None => {
@@ -176,7 +205,9 @@ fn dacl_section(sddl: &str) -> Option<&str> {
                     match c {
                         '(' => depth += 1,
                         ')' => depth = depth.saturating_sub(1),
-                        'S' if depth == 0 && rest[j + 1..].starts_with(':') => return Some(&rest[..j]),
+                        'S' if depth == 0 && rest[j + 1..].starts_with(':') => {
+                            return Some(&rest[..j])
+                        }
                         _ => {}
                     }
                 }
@@ -276,7 +307,8 @@ pub fn classify(trustee: &str, admin_sids: &[String]) -> Who {
         return Who::TrustedInstaller;
     }
     match sid.as_str() {
-        "S-1-1-0" | "S-1-5-32-545" | "S-1-5-11" | "S-1-5-32-546" | "S-1-5-7" | "S-1-5-32-547" | "S-1-5-4" | "S-1-5-32-555" | "S-1-5-32-551" | "S-1-2-0" | "S-1-2-1" => Who::BroadGroup,
+        "S-1-1-0" | "S-1-5-32-545" | "S-1-5-11" | "S-1-5-32-546" | "S-1-5-7" | "S-1-5-32-547"
+        | "S-1-5-4" | "S-1-5-32-555" | "S-1-5-32-551" | "S-1-2-0" | "S-1-2-1" => Who::BroadGroup,
         "S-1-3-0" | "S-1-3-4" => Who::Ignored,
         s if s.starts_with("S-1-5-21-") => Who::Account,
         _ => Who::Other,
@@ -311,7 +343,11 @@ pub fn sid_name(sid: &str) -> Option<String> {
         }
         let name = String::from_utf16_lossy(&name[..n as usize]);
         let domain = String::from_utf16_lossy(&domain[..dn as usize]);
-        Some(if domain.is_empty() { name } else { format!("{domain}\\{name}") })
+        Some(if domain.is_empty() {
+            name
+        } else {
+            format!("{domain}\\{name}")
+        })
     }
 }
 
@@ -342,7 +378,11 @@ pub struct Access {
 
 /// Evaluates a DACL for non-administrators. `admin_sids`: members of Administrators.
 pub fn evaluate(dacl: &Dacl, admin_sids: &[String], cache: &mut HashMap<String, String>) -> Access {
-    let mut acc = Access { write: vec![], read: vec![], null_dacl: dacl.null };
+    let mut acc = Access {
+        write: vec![],
+        read: vec![],
+        null_dacl: dacl.null,
+    };
     if dacl.null {
         return acc;
     }
@@ -379,22 +419,44 @@ pub fn apply_sddl(path: &str, dacl_sddl: &str, protect: bool) -> Result<()> {
     let w = wide(dacl_sddl);
     unsafe {
         let mut sd = PSECURITY_DESCRIPTOR(std::ptr::null_mut());
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(w.as_ptr()), SDDL_REVISION_1, &mut sd, None)
-            .map_err(|e| anyhow!("bad SDDL: {}", e.message()))?;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(w.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .map_err(|e| anyhow!("bad SDDL: {}", e.message()))?;
         let mut present = BOOL(0);
         let mut defaulted = BOOL(0);
         let mut dacl: *mut ACL = std::ptr::null_mut();
-        let got = GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted).is_ok() && present.as_bool();
+        let got = GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted).is_ok()
+            && present.as_bool();
         if !got {
             free_sd(sd);
             return Err(anyhow!("the SDDL has no DACL"));
         }
-        let info = if protect { DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION } else { DACL_SECURITY_INFORMATION };
+        let info = if protect {
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+        } else {
+            DACL_SECURITY_INFORMATION
+        };
         let p = wide(path);
-        let rc = SetNamedSecurityInfoW(PCWSTR(p.as_ptr()), SE_FILE_OBJECT, info, None, None, Some(dacl as *const ACL), None).0;
+        let rc = SetNamedSecurityInfoW(
+            PCWSTR(p.as_ptr()),
+            SE_FILE_OBJECT,
+            info,
+            None,
+            None,
+            Some(dacl as *const ACL),
+            None,
+        )
+        .0;
         free_sd(sd);
         if rc != 0 {
-            return Err(anyhow!("SetNamedSecurityInfo {path}: {}", win_error(rc).message()));
+            return Err(anyhow!(
+                "SetNamedSecurityInfo {path}: {}",
+                win_error(rc).message()
+            ));
         }
         Ok(())
     }
@@ -410,13 +472,16 @@ mod tests {
         assert!(!d.null);
         assert_eq!(d.aces.len(), 6);
         assert!(d.aces[0].allow && !d.aces[0].inherited);
-        assert!(d.aces[2].inherited == false && d.aces[2].rights == 0x1200a9);
+        assert!(!d.aces[2].inherited && d.aces[2].rights == 0x1200a9);
         assert!(d.aces[3].inherited);
         assert!(d.aces[4].inherit_only);
         assert!(!d.aces[5].allow);
-        assert!(parse("O:BAG:SYD:AR(A;;FA;;;BA)").null == false);
+        assert!(!parse("O:BAG:SYD:AR(A;;FA;;;BA)").null);
         assert!(parse("O:BAG:SY").null);
-        assert_eq!(dacl_section("O:BAG:SYD:(A;;FA;;;BA)S:(AU;SA;FA;;;WD)"), Some("(A;;FA;;;BA)"));
+        assert_eq!(
+            dacl_section("O:BAG:SYD:(A;;FA;;;BA)S:(AU;SA;FA;;;WD)"),
+            Some("(A;;FA;;;BA)")
+        );
     }
 
     #[test]
@@ -428,7 +493,10 @@ mod tests {
         assert!(rights_allow_read(rights("FR", false)));
         assert!(!rights_allow_read(rights("FW", false)));
         assert!(rights_allow_write(rights("RP", false)));
-        assert!(rights_allow_write(rights("ZZ", false)), "unknown codes count as write");
+        assert!(
+            rights_allow_write(rights("ZZ", false)),
+            "unknown codes count as write"
+        );
     }
 
     #[test]
@@ -451,6 +519,11 @@ mod tests {
         let mut cache = HashMap::new();
         let acc = evaluate(&dacl, &[], &mut cache);
         assert!(acc.write.is_empty(), "{:?}", acc.write);
-        assert!(acc.read.iter().any(|r| r.contains("Users")), "{:?} / {}", acc.read, dacl.sddl);
+        assert!(
+            acc.read.iter().any(|r| r.contains("Users")),
+            "{:?} / {}",
+            acc.read,
+            dacl.sddl
+        );
     }
 }

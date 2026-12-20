@@ -5,7 +5,8 @@ use windows::core::{BSTR, GUID};
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::UpdateAgent::{
-    IUpdate, IUpdateCollection, IUpdateDownloader, IUpdateInstaller, IUpdateSession, OperationResultCode,
+    IUpdate, IUpdateCollection, IUpdateDownloader, IUpdateInstaller, IUpdateSession,
+    OperationResultCode,
 };
 
 // CLSID_UpdateSession (Microsoft.Update.Session)
@@ -62,8 +63,9 @@ pub fn kb_from_title(title: &str) -> String {
 }
 
 fn session() -> Result<IUpdateSession> {
-    let s: IUpdateSession = unsafe { CoCreateInstance(&CLSID_UPDATE_SESSION, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| anyhow!("update session: {e}"))?;
+    let s: IUpdateSession =
+        unsafe { CoCreateInstance(&CLSID_UPDATE_SESSION, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|e| anyhow!("update session: {e}"))?;
     let _ = unsafe { s.SetClientApplicationID(&BSTR::from("NetSafe")) };
     Ok(s)
 }
@@ -80,22 +82,40 @@ pub fn result_text(code: OperationResultCode) -> &'static str {
 }
 
 fn item_of(u: &IUpdate) -> UpdateItem {
-    let title = unsafe { u.Title() }.map(|b| b.to_string()).unwrap_or_default();
+    let title = unsafe { u.Title() }
+        .map(|b| b.to_string())
+        .unwrap_or_default();
     let id = unsafe { u.Identity() }.ok();
     UpdateItem {
         kb: kb_from_title(&title),
         title,
-        severity: unsafe { u.MsrcSeverity() }.map(|b| b.to_string()).unwrap_or_default(),
-        update_id: id.as_ref().and_then(|i| unsafe { i.UpdateID() }.ok()).map(|b| b.to_string()).unwrap_or_default(),
-        revision: id.as_ref().and_then(|i| unsafe { i.RevisionNumber() }.ok()).unwrap_or(0),
-        downloaded: unsafe { u.IsDownloaded() }.map(|b| b.as_bool()).unwrap_or(false),
+        severity: unsafe { u.MsrcSeverity() }
+            .map(|b| b.to_string())
+            .unwrap_or_default(),
+        update_id: id
+            .as_ref()
+            .and_then(|i| unsafe { i.UpdateID() }.ok())
+            .map(|b| b.to_string())
+            .unwrap_or_default(),
+        revision: id
+            .as_ref()
+            .and_then(|i| unsafe { i.RevisionNumber() }.ok())
+            .unwrap_or(0),
+        downloaded: unsafe { u.IsDownloaded() }
+            .map(|b| b.as_bool())
+            .unwrap_or(false),
     }
 }
 
 fn search_with(s: &IUpdateSession) -> Result<Found> {
-    let searcher = unsafe { s.CreateUpdateSearcher() }.map_err(|e| anyhow!("CreateUpdateSearcher: {e}"))?;
-    let res = unsafe { searcher.Search(&BSTR::from("IsInstalled=0 and IsHidden=0 and Type='Software'")) }
-        .map_err(|e| anyhow!("search: {e}"))?;
+    let searcher =
+        unsafe { s.CreateUpdateSearcher() }.map_err(|e| anyhow!("CreateUpdateSearcher: {e}"))?;
+    let res = unsafe {
+        searcher.Search(&BSTR::from(
+            "IsInstalled=0 and IsHidden=0 and Type='Software'",
+        ))
+    }
+    .map_err(|e| anyhow!("search: {e}"))?;
     let code = unsafe { res.ResultCode() }.map_err(|e| anyhow!("ResultCode: {e}"))?;
     if code.0 != 2 && code.0 != 3 {
         return Err(anyhow!("update search failed: {}", result_text(code)));
@@ -104,7 +124,9 @@ fn search_with(s: &IUpdateSession) -> Result<Found> {
         if let Ok(n) = unsafe { w.Count() } {
             for i in 0..n {
                 if let Ok(x) = unsafe { w.get_Item(i) } {
-                    let msg = unsafe { x.Message() }.map(|b| b.to_string()).unwrap_or_default();
+                    let msg = unsafe { x.Message() }
+                        .map(|b| b.to_string())
+                        .unwrap_or_default();
                     if !msg.is_empty() {
                         tracing::warn!(warning = msg.as_str(), "windows update search warning");
                     }
@@ -119,7 +141,10 @@ fn search_with(s: &IUpdateSession) -> Result<Found> {
         let u = unsafe { coll.get_Item(i) }.map_err(|e| anyhow!("update {i}: {e}"))?;
         items.push(item_of(&u));
     }
-    Ok(Found { items, collection: coll })
+    Ok(Found {
+        items,
+        collection: coll,
+    })
 }
 
 /// Searches Windows Update for missing software updates. Blocks for as long as the search takes
@@ -129,12 +154,17 @@ pub fn search_missing() -> Result<Found> {
     search_with(&s)
 }
 
-fn install_one(s: &IUpdateSession, all: &IUpdateCollection, index: i32) -> Result<(OperationResultCode, i32, bool)> {
+fn install_one(
+    s: &IUpdateSession,
+    all: &IUpdateCollection,
+    index: i32,
+) -> Result<(OperationResultCode, i32, bool)> {
     let u = unsafe { all.get_Item(index) }.map_err(|e| anyhow!("update {index}: {e}"))?;
     let coll = unsafe { all.Copy() }.map_err(|e| anyhow!("Copy: {e}"))?;
     let _ = unsafe { coll.Clear() };
     unsafe { coll.Add(&u) }.map_err(|e| anyhow!("Add: {e}"))?;
-    let dl: IUpdateDownloader = unsafe { s.CreateUpdateDownloader() }.map_err(|e| anyhow!("CreateUpdateDownloader: {e}"))?;
+    let dl: IUpdateDownloader = unsafe { s.CreateUpdateDownloader() }
+        .map_err(|e| anyhow!("CreateUpdateDownloader: {e}"))?;
     unsafe { dl.SetUpdates(&coll) }.map_err(|e| anyhow!("SetUpdates: {e}"))?;
     let dr = unsafe { dl.Download() }.map_err(|e| anyhow!("Download: {e}"))?;
     let dcode = unsafe { dr.ResultCode() }.unwrap_or(OperationResultCode(0));
@@ -142,16 +172,20 @@ fn install_one(s: &IUpdateSession, all: &IUpdateCollection, index: i32) -> Resul
     if dcode.0 != 2 && dcode.0 != 3 {
         return Ok((dcode, dhr, false));
     }
-    let ins: IUpdateInstaller = unsafe { s.CreateUpdateInstaller() }.map_err(|e| anyhow!("CreateUpdateInstaller: {e}"))?;
+    let ins: IUpdateInstaller =
+        unsafe { s.CreateUpdateInstaller() }.map_err(|e| anyhow!("CreateUpdateInstaller: {e}"))?;
     unsafe {
-        ins.SetUpdates(&coll).map_err(|e| anyhow!("SetUpdates: {e}"))?;
+        ins.SetUpdates(&coll)
+            .map_err(|e| anyhow!("SetUpdates: {e}"))?;
         let _ = ins.SetIsForced(VARIANT_BOOL(0));
         let _ = ins.SetAllowSourcePrompts(VARIANT_BOOL(0));
     }
     let ir = unsafe { ins.Install() }.map_err(|e| anyhow!("Install: {e}"))?;
     let code = unsafe { ir.ResultCode() }.unwrap_or(OperationResultCode(0));
     let hr = unsafe { ir.HResult() }.unwrap_or(0);
-    let reboot = unsafe { ir.RebootRequired() }.map(|b| b.as_bool()).unwrap_or(false);
+    let reboot = unsafe { ir.RebootRequired() }
+        .map(|b| b.as_bool())
+        .unwrap_or(false);
     Ok((code, hr, reboot))
 }
 
@@ -160,13 +194,24 @@ fn install_one(s: &IUpdateSession, all: &IUpdateCollection, index: i32) -> Resul
 pub fn install(only_ids: &[String], log: &dyn Fn(&str)) -> Result<InstallOutcome> {
     let s = session()?;
     let found = search_with(&s)?;
-    let mut out = InstallOutcome { reboot_required: false, results: Vec::new() };
+    let mut out = InstallOutcome {
+        reboot_required: false,
+        results: Vec::new(),
+    };
     let total = found.items.len();
     for (i, item) in found.items.iter().enumerate() {
-        if !only_ids.is_empty() && !only_ids.iter().any(|id| id.eq_ignore_ascii_case(&item.update_id)) {
+        if !only_ids.is_empty()
+            && !only_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&item.update_id))
+        {
             continue;
         }
-        let label = if item.kb.is_empty() { item.title.clone() } else { format!("{} {}", item.kb, item.title) };
+        let label = if item.kb.is_empty() {
+            item.title.clone()
+        } else {
+            format!("{} {}", item.kb, item.title)
+        };
         log(&format!("({}/{}) {label}", i + 1, total));
         match install_one(&s, &found.collection, i as i32) {
             Ok((code, hr, reboot)) => {
@@ -175,10 +220,22 @@ pub fn install(only_ids: &[String], log: &dyn Fn(&str)) -> Result<InstallOutcome
                 if reboot {
                     out.reboot_required = true;
                 }
-                out.results.push(UpdateResult { title: item.title.clone(), kb: item.kb.clone(), ok, code: result_text(code).to_string(), hresult: hr });
+                out.results.push(UpdateResult {
+                    title: item.title.clone(),
+                    kb: item.kb.clone(),
+                    ok,
+                    code: result_text(code).to_string(),
+                    hresult: hr,
+                });
             }
             Err(e) => {
-                out.results.push(UpdateResult { title: item.title.clone(), kb: item.kb.clone(), ok: false, code: format!("{e:#}"), hresult: 0 });
+                out.results.push(UpdateResult {
+                    title: item.title.clone(),
+                    kb: item.kb.clone(),
+                    ok: false,
+                    code: format!("{e:#}"),
+                    hresult: 0,
+                });
             }
         }
     }
@@ -191,7 +248,10 @@ mod tests {
 
     #[test]
     fn kb_numbers() {
-        assert_eq!(kb_from_title("2026-12 适用于 Windows 11 Version 25H2 x64 的累积更新 (KB5143579)"), "KB5143579");
+        assert_eq!(
+            kb_from_title("2026-12 适用于 Windows 11 Version 25H2 x64 的累积更新 (KB5143579)"),
+            "KB5143579"
+        );
         assert_eq!(kb_from_title("Security Update (KB123456)"), "KB123456");
         assert_eq!(kb_from_title("KB12"), "");
         assert_eq!(kb_from_title("no kb here"), "");

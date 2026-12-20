@@ -19,22 +19,56 @@ use crate::sys::{audit, cmds, netapi, scm, security};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum UndoOp {
-    Reg { snap: RegSnapshot },
-    ServiceStart { name: String, old: u32 },
-    FirewallRule { change: RuleChange },
+    Reg {
+        snap: RegSnapshot,
+    },
+    ServiceStart {
+        name: String,
+        old: u32,
+    },
+    FirewallRule {
+        change: RuleChange,
+    },
     /// A firewall rule created by NetSafe (block rule); undo removes it by display name.
-    FwRuleRemove { name: String },
-    FwProfile { profile: i32, old_enabled: bool, old_blocked: bool, what: String },
-    FileAcl { path: String, old_sddl: String, protected: bool },
-    Audit { old: Vec<(String, u32)> },
-    LogSize { channel: String, old_bytes: u32 },
+    FwRuleRemove {
+        name: String,
+    },
+    FwProfile {
+        profile: i32,
+        old_enabled: bool,
+        old_blocked: bool,
+        what: String,
+    },
+    FileAcl {
+        path: String,
+        old_sddl: String,
+        protected: bool,
+    },
+    Audit {
+        old: Vec<(String, u32)>,
+    },
+    LogSize {
+        channel: String,
+        old_bytes: u32,
+    },
     /// one entry per profile: (FirewallPolicy sub key, dropped log enabled, size in KB)
-    FwLog { old: Vec<(String, bool, u32)> },
-    SecPolBackup { file: String },
-    DismFeature { name: String },
-    UserFlags { name: String, old_flags: u32 },
+    FwLog {
+        old: Vec<(String, bool, u32)>,
+    },
+    SecPolBackup {
+        file: String,
+    },
+    DismFeature {
+        name: String,
+    },
+    UserFlags {
+        name: String,
+        old_flags: u32,
+    },
     /// Something that cannot be restored automatically (e.g. a deleted plain-text password).
-    Note { text: String },
+    Note {
+        text: String,
+    },
 }
 
 pub struct FixCtx {
@@ -51,12 +85,26 @@ pub struct FixCtx {
 impl FixCtx {
     pub fn new(dry: bool, undo_dir: &Path) -> Result<FixCtx> {
         if !dry {
-            std::fs::create_dir_all(undo_dir).with_context(|| format!("create {}", undo_dir.display()))?;
+            std::fs::create_dir_all(undo_dir)
+                .with_context(|| format!("create {}", undo_dir.display()))?;
         }
-        let mut ctx = FixCtx { dry, undo_dir: undo_dir.to_path_buf(), journal: None, lines: Vec::new(), planned: 0, changed: 0, reboot: false, fw: None };
+        let mut ctx = FixCtx {
+            dry,
+            undo_dir: undo_dir.to_path_buf(),
+            journal: None,
+            lines: Vec::new(),
+            planned: 0,
+            changed: 0,
+            reboot: false,
+            fw: None,
+        };
         if !dry {
             let path = undo_dir.join("journal.jsonl");
-            let f = OpenOptions::new().create(true).append(true).open(&path).with_context(|| format!("open {}", path.display()))?;
+            let f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .with_context(|| format!("open {}", path.display()))?;
             ctx.journal = Some(f);
         }
         Ok(ctx)
@@ -103,17 +151,22 @@ impl FixCtx {
     // ---------------------------------------------------------------- registry
 
     pub fn set_u32(&mut self, root: Root, path: &str, name: &str, want: u32) -> Result<bool> {
-        let cur = reg::get_u32_opt(root, path, name).or_else(|| reg::get_string_opt(root, path, name).and_then(|s| s.trim().parse().ok()));
+        let cur = reg::get_u32_opt(root, path, name)
+            .or_else(|| reg::get_string_opt(root, path, name).and_then(|s| s.trim().parse().ok()));
         if cur == Some(want) {
             return Ok(false);
         }
-        self.plan(format!("SET {}\\{path}\\{name} = {want} (was {cur:?})", root.display()));
+        self.plan(format!(
+            "SET {}\\{path}\\{name} = {want} (was {cur:?})",
+            root.display()
+        ));
         if self.dry {
             return Ok(true);
         }
         let snap = reg::snapshot(root, path, name);
         self.record(UndoOp::Reg { snap })?;
-        reg::set_u32(root, path, name, want).with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
+        reg::set_u32(root, path, name, want)
+            .with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
         let back = reg::get_u32_opt(root, path, name);
         if back != Some(want) {
             bail!("read-back of {path}\\{name} returned {back:?} after writing {want}");
@@ -132,7 +185,8 @@ impl FixCtx {
         }
         let snap = reg::snapshot(root, path, name);
         self.record(UndoOp::Reg { snap })?;
-        reg::set_string(root, path, name, want).with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
+        reg::set_string(root, path, name, want)
+            .with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
         if reg::get_string_opt(root, path, name).as_deref() != Some(want) {
             bail!("read-back of {path}\\{name} does not match after writing");
         }
@@ -144,13 +198,17 @@ impl FixCtx {
         if reg::get_string_opt(root, path, name).as_deref() == Some(want) {
             return Ok(false);
         }
-        self.plan(format!("SET(EXPAND_SZ) {}\\{path}\\{name} = {want:?}", root.display()));
+        self.plan(format!(
+            "SET(EXPAND_SZ) {}\\{path}\\{name} = {want:?}",
+            root.display()
+        ));
         if self.dry {
             return Ok(true);
         }
         let snap = reg::snapshot(root, path, name);
         self.record(UndoOp::Reg { snap })?;
-        reg::set_expand(root, path, name, want).with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
+        reg::set_expand(root, path, name, want)
+            .with_context(|| format!("write {}\\{path}\\{name}", root.display()))?;
         if reg::get_string_opt(root, path, name).as_deref() != Some(want) {
             bail!("read-back of {path}\\{name} does not match after writing");
         }
@@ -168,7 +226,8 @@ impl FixCtx {
         }
         let snap = reg::snapshot(root, path, name);
         self.record(UndoOp::Reg { snap })?;
-        reg::delete_value(root, path, name).with_context(|| format!("delete {}\\{path}\\{name}", root.display()))?;
+        reg::delete_value(root, path, name)
+            .with_context(|| format!("delete {}\\{path}\\{name}", root.display()))?;
         if reg::value_exists(root, path, name) {
             bail!("value {path}\\{name} still exists after deletion");
         }
@@ -178,7 +237,12 @@ impl FixCtx {
 
     /// Deletes a value that holds a secret (e.g. `DefaultPassword`): the undo journal records only
     /// a note, never the value itself.
-    pub fn delete_value_without_backup(&mut self, root: Root, path: &str, name: &str) -> Result<bool> {
+    pub fn delete_value_without_backup(
+        &mut self,
+        root: Root,
+        path: &str,
+        name: &str,
+    ) -> Result<bool> {
         if !reg::value_exists(root, path, name) {
             return Ok(false);
         }
@@ -187,7 +251,8 @@ impl FixCtx {
             return Ok(true);
         }
         self.record(UndoOp::Note { text: format!("{}\\{path}\\{name} was deleted; its secret value is not kept and cannot be restored by undo", root.display()) })?;
-        reg::delete_value(root, path, name).with_context(|| format!("delete {}\\{path}\\{name}", root.display()))?;
+        reg::delete_value(root, path, name)
+            .with_context(|| format!("delete {}\\{path}\\{name}", root.display()))?;
         if reg::value_exists(root, path, name) {
             bail!("value {path}\\{name} still exists after deletion");
         }
@@ -208,14 +273,23 @@ impl FixCtx {
         if cur == want {
             return Ok(false);
         }
-        self.plan(format!("service {name}: start {} -> {}", scm::start_name(cur), scm::start_name(want)));
+        self.plan(format!(
+            "service {name}: start {} -> {}",
+            scm::start_name(cur),
+            scm::start_name(want)
+        ));
         if self.dry {
             return Ok(true);
         }
         if cur != u32::MAX {
-            self.record(UndoOp::ServiceStart { name: name.to_string(), old: cur })?;
+            self.record(UndoOp::ServiceStart {
+                name: name.to_string(),
+                old: cur,
+            })?;
         } else {
-            self.record(UndoOp::Note { text: format!("service {name}: previous start type was unreadable") })?;
+            self.record(UndoOp::Note {
+                text: format!("service {name}: previous start type was unreadable"),
+            })?;
         }
         if let Err(e) = scm::set_start(name, want) {
             // fallback: write the Start value directly
@@ -228,7 +302,11 @@ impl FixCtx {
         }
         let after = scm::query(name).map(|s| s.start).unwrap_or(u32::MAX);
         if after != want {
-            bail!("service {name}: start type is {} after change, expected {}", scm::start_name(after), scm::start_name(want));
+            bail!(
+                "service {name}: start type is {} after change, expected {}",
+                scm::start_name(after),
+                scm::start_name(want)
+            );
         }
         self.changed += 1;
         Ok(true)
@@ -241,7 +319,10 @@ impl FixCtx {
         }
         if self.dry {
             self.planned += 1;
-            self.log(format!("[{}] service {name}: stop", crate::t!("演练", "dry-run")));
+            self.log(format!(
+                "[{}] service {name}: stop",
+                crate::t!("演练", "dry-run")
+            ));
             return;
         }
         self.log(format!("service {name}: stopping"));
@@ -257,7 +338,10 @@ impl FixCtx {
         }
         if self.dry {
             self.planned += 1;
-            self.log(format!("[{}] service {name}: start", crate::t!("演练", "dry-run")));
+            self.log(format!(
+                "[{}] service {name}: start",
+                crate::t!("演练", "dry-run")
+            ));
             return;
         }
         self.log(format!("service {name}: starting"));
@@ -283,7 +367,10 @@ impl FixCtx {
         if changed.is_empty() {
             return Ok(false);
         }
-        self.plan(format!("audit policy: {} subcategories to update", changed.len()));
+        self.plan(format!(
+            "audit policy: {} subcategories to update",
+            changed.len()
+        ));
         if self.dry {
             return Ok(true);
         }
@@ -307,9 +394,18 @@ impl FixCtx {
     /// Changes selected fields of one enumerated firewall rule object; `None` leaves a field
     /// untouched. The journal entry keeps the rule's identity plus the state that was set so undo
     /// can find exactly this rule among same-named ones.
-    pub fn fw_rule_obj(&mut self, r: &crate::sys::fw::FwRule, obj: &windows::Win32::NetworkManagement::WindowsFirewall::INetFwRule, enabled: Option<bool>, profiles: Option<i32>, remote: Option<&str>) -> Result<bool> {
+    pub fn fw_rule_obj(
+        &mut self,
+        r: &crate::sys::fw::FwRule,
+        obj: &windows::Win32::NetworkManagement::WindowsFirewall::INetFwRule,
+        enabled: Option<bool>,
+        profiles: Option<i32>,
+        remote: Option<&str>,
+    ) -> Result<bool> {
         // would anything change?
-        let changes = (enabled.map(|e| e != r.enabled).unwrap_or(false)) || (profiles.map(|p| p != r.profiles).unwrap_or(false)) || (remote.map(|s| s != r.remote_addresses).unwrap_or(false));
+        let changes = (enabled.map(|e| e != r.enabled).unwrap_or(false))
+            || (profiles.map(|p| p != r.profiles).unwrap_or(false))
+            || (remote.map(|s| s != r.remote_addresses).unwrap_or(false));
         if !changes {
             return Ok(false);
         }
@@ -318,7 +414,9 @@ impl FixCtx {
             return Ok(true);
         }
         let change = change_rule_obj(r, obj, enabled, profiles, remote)?;
-        let Some(change) = change else { return Ok(false) };
+        let Some(change) = change else {
+            return Ok(false);
+        };
         self.record(UndoOp::FirewallRule { change })?;
         self.changed += 1;
         Ok(true)
@@ -326,7 +424,14 @@ impl FixCtx {
 
     /// Ensures an inbound block rule owned by NetSafe exists. The undo entry (remove by name) is
     /// journaled before the rule is added so a failed or interrupted run can still be rolled back.
-    pub fn fw_block_rule(&mut self, name: &str, description: &str, protocol: i32, local_ports: &str, profiles: i32) -> Result<bool> {
+    pub fn fw_block_rule(
+        &mut self,
+        name: &str,
+        description: &str,
+        protocol: i32,
+        local_ports: &str,
+        profiles: i32,
+    ) -> Result<bool> {
         let group = crate::catalog::ports::RULE_GROUP;
         {
             let fw = self.fw()?;
@@ -374,7 +479,9 @@ impl FixCtx {
         if self.dry {
             return Ok(true);
         }
-        self.record(UndoOp::FwRuleRemove { name: name.to_string() })?;
+        self.record(UndoOp::FwRuleRemove {
+            name: name.to_string(),
+        })?;
         let added = {
             let fw = self.fw()?;
             fw.ensure_block_rule(name, description, group, protocol, local_ports, profiles)?
@@ -393,11 +500,19 @@ impl FixCtx {
         if enabled && blocked {
             return Ok(false);
         }
-        self.plan(format!("firewall profile {label}: enabled={} , default inbound block={}", !enabled, !blocked));
+        self.plan(format!(
+            "firewall profile {label}: enabled={} , default inbound block={}",
+            !enabled, !blocked
+        ));
         if self.dry {
             return Ok(true);
         }
-        self.record(UndoOp::FwProfile { profile: p, old_enabled: enabled, old_blocked: blocked, what: label.to_string() })?;
+        self.record(UndoOp::FwProfile {
+            profile: p,
+            old_enabled: enabled,
+            old_blocked: blocked,
+            what: label.to_string(),
+        })?;
         {
             let fw = self.fw()?;
             if !enabled {
@@ -421,7 +536,11 @@ impl FixCtx {
     /// Restricts a file or directory to SYSTEM + Administrators only (protected DACL).
     pub fn acl_admins_only(&mut self, path: &str, is_dir: bool) -> Result<bool> {
         let cur = security::file_sddl(path)?;
-        let admin_sids: Vec<String> = netapi::local_group_members("Administrators").unwrap_or_default().into_iter().map(|m| m.sid).collect();
+        let admin_sids: Vec<String> = netapi::local_group_members("Administrators")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.sid)
+            .collect();
         let mut cache = std::collections::HashMap::new();
         let dacl = security::parse(&cur);
         let acc = security::evaluate(&dacl, &admin_sids, &mut cache);
@@ -433,17 +552,28 @@ impl FixCtx {
         } else {
             "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
         };
-        self.plan(format!("ACL {path}: restrict to SYSTEM + Administrators (was: read by {:?})", acc.read));
+        self.plan(format!(
+            "ACL {path}: restrict to SYSTEM + Administrators (was: read by {:?})",
+            acc.read
+        ));
         if self.dry {
             return Ok(true);
         }
         let protected = sddl_dacl_protected(&cur);
-        self.record(UndoOp::FileAcl { path: path.to_string(), old_sddl: cur, protected })?;
-        security::apply_sddl(path, new_sddl, true).with_context(|| format!("apply ACL on {path}"))?;
+        self.record(UndoOp::FileAcl {
+            path: path.to_string(),
+            old_sddl: cur,
+            protected,
+        })?;
+        security::apply_sddl(path, new_sddl, true)
+            .with_context(|| format!("apply ACL on {path}"))?;
         let after = security::file_dacl(path)?;
         let acc2 = security::evaluate(&after, &admin_sids, &mut cache);
         if !after.null && (!acc2.read.is_empty() || !acc2.write.is_empty()) {
-            bail!("ACL on {path}: still accessible by {:?} after change", acc2.read);
+            bail!(
+                "ACL on {path}: still accessible by {:?} after change",
+                acc2.read
+            );
         }
         self.changed += 1;
         Ok(true)
@@ -456,14 +586,26 @@ impl FixCtx {
         if cur == Some(bytes) {
             return Ok(false);
         }
-        self.plan(format!("event log {channel}: MaxSize {} -> {} MB", cur.map(|v| format!("{} MB", v / 1048576)).unwrap_or_else(|| "default".into()), bytes / 1048576));
+        self.plan(format!(
+            "event log {channel}: MaxSize {} -> {} MB",
+            cur.map(|v| format!("{} MB", v / 1048576))
+                .unwrap_or_else(|| "default".into()),
+            bytes / 1048576
+        ));
         if self.dry {
             return Ok(true);
         }
-        self.record(UndoOp::LogSize { channel: channel.to_string(), old_bytes: cur.unwrap_or(0) })?;
+        self.record(UndoOp::LogSize {
+            channel: channel.to_string(),
+            old_bytes: cur.unwrap_or(0),
+        })?;
         let out = cmds::run(Tool::Wevtutil, &["sl", channel, &format!("/ms:{bytes}")])?;
         if !out.ok() {
-            bail!("wevtutil sl {channel} /ms:{bytes} failed (exit {}): {}", out.code, out.text());
+            bail!(
+                "wevtutil sl {channel} /ms:{bytes} failed (exit {}): {}",
+                out.code,
+                out.text()
+            );
         }
         // the channel configuration lands in the registry; give the service a moment to write it
         let mut back = None;
@@ -486,7 +628,9 @@ impl FixCtx {
     pub fn fw_logging(&mut self) -> Result<bool> {
         let mut old: Vec<(String, bool, u32)> = Vec::new();
         for key in ["DomainProfile", "StandardProfile", "PublicProfile"] {
-            let path = format!(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging");
+            let path = format!(
+                r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging"
+            );
             let dropped = reg::get_u32_opt(Root::Lm, &path, "LogDroppedPackets").unwrap_or(0) != 0;
             let size = reg::get_u32_opt(Root::Lm, &path, "LogFileSize").unwrap_or(0);
             old.push((key.to_string(), dropped, size));
@@ -494,15 +638,48 @@ impl FixCtx {
         if old.iter().all(|(_, d, _)| *d) {
             return Ok(false);
         }
-        self.plan("firewall logging: enable dropped-connection logging for all profiles (max 16384 KB)".into());
+        self.plan(
+            "firewall logging: enable dropped-connection logging for all profiles (max 16384 KB)"
+                .into(),
+        );
         if self.dry {
             return Ok(true);
         }
         self.record(UndoOp::FwLog { old })?;
         for (args, what) in [
-            (vec!["advfirewall", "set", "allprofiles", "logging", "droppedconnections", "enable"], "droppedconnections enable"),
-            (vec!["advfirewall", "set", "allprofiles", "logging", "maxfilesize", "16384"], "maxfilesize 16384"),
-            (vec!["advfirewall", "set", "allprofiles", "logging", "filename", r"%systemroot%\system32\LogFiles\Firewall\pfirewall.log"], "filename"),
+            (
+                vec![
+                    "advfirewall",
+                    "set",
+                    "allprofiles",
+                    "logging",
+                    "droppedconnections",
+                    "enable",
+                ],
+                "droppedconnections enable",
+            ),
+            (
+                vec![
+                    "advfirewall",
+                    "set",
+                    "allprofiles",
+                    "logging",
+                    "maxfilesize",
+                    "16384",
+                ],
+                "maxfilesize 16384",
+            ),
+            (
+                vec![
+                    "advfirewall",
+                    "set",
+                    "allprofiles",
+                    "logging",
+                    "filename",
+                    r"%systemroot%\system32\LogFiles\Firewall\pfirewall.log",
+                ],
+                "filename",
+            ),
         ] {
             let out = cmds::run(Tool::Netsh, &args)?;
             if !out.ok() {
@@ -511,7 +688,9 @@ impl FixCtx {
         }
         let mut all_on = true;
         for key in ["DomainProfile", "StandardProfile", "PublicProfile"] {
-            let path = format!(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging");
+            let path = format!(
+                r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging"
+            );
             all_on &= reg::get_u32_opt(Root::Lm, &path, "LogDroppedPackets") == Some(1);
         }
         if !all_on {
@@ -540,7 +719,10 @@ impl FixCtx {
         if self.dry {
             return Ok(true);
         }
-        self.record(UndoOp::UserFlags { name: name.to_string(), old_flags: cur })?;
+        self.record(UndoOp::UserFlags {
+            name: name.to_string(),
+            old_flags: cur,
+        })?;
         netapi::set_user_flags(name, want).with_context(|| format!("set flags on {name}"))?;
         if netapi::user_flags(name)? != Some(want) {
             bail!("local user {name}: flags were not updated");
@@ -555,11 +737,20 @@ impl FixCtx {
     pub fn backup_secpol(&mut self) -> Result<bool> {
         let target = self.undo_file("secpol_before.inf");
         let ts = target.to_string_lossy().to_string();
-        let out = cmds::run(Tool::Secedit, &["/export", "/cfg", &ts, "/areas", "SECURITYPOLICY", "/quiet"])?;
+        let out = cmds::run(
+            Tool::Secedit,
+            &["/export", "/cfg", &ts, "/areas", "SECURITYPOLICY", "/quiet"],
+        )?;
         if !out.ok() || !target.is_file() {
-            bail!("secedit export failed before applying the password policy (exit {}): {}", out.code, out.text());
+            bail!(
+                "secedit export failed before applying the password policy (exit {}): {}",
+                out.code,
+                out.text()
+            );
         }
-        self.record(UndoOp::SecPolBackup { file: "secpol_before.inf".into() })?;
+        self.record(UndoOp::SecPolBackup {
+            file: "secpol_before.inf".into(),
+        })?;
         Ok(true)
     }
 
@@ -569,21 +760,46 @@ impl FixCtx {
             Some("Disabled") | Some("DisabledWithPayloadRemoved") => return Ok(false),
             _ => {}
         }
-        self.plan(format!("DISM: disable feature {name} (current state {state:?})"));
+        self.plan(format!(
+            "DISM: disable feature {name} (current state {state:?})"
+        ));
         if self.dry {
             return Ok(true);
         }
-        self.record(UndoOp::DismFeature { name: name.to_string() })?;
-        let out = cmds::run_timeout(Tool::Dism, &["/online", "/disable-feature", &format!("/featurename:{name}"), "/norestart"], Duration::from_secs(600))?;
+        self.record(UndoOp::DismFeature {
+            name: name.to_string(),
+        })?;
+        let out = cmds::run_timeout(
+            Tool::Dism,
+            &[
+                "/online",
+                "/disable-feature",
+                &format!("/featurename:{name}"),
+                "/norestart",
+            ],
+            Duration::from_secs(600),
+        )?;
         if !(out.code == 0 || out.code == 3010) {
-            bail!("dism disable-feature {name} failed (exit {}): {}", out.code, tail_text(&out.text(), 300));
+            bail!(
+                "dism disable-feature {name} failed (exit {}): {}",
+                out.code,
+                tail_text(&out.text(), 300)
+            );
         }
         let after = dism_state(name);
         match after.as_deref() {
-            Some("Disabled") | Some("DisabledWithPayloadRemoved") | Some("DisablePending") | Some("DisabledWithPayloadRemovedPending") => {}
+            Some("Disabled")
+            | Some("DisabledWithPayloadRemoved")
+            | Some("DisablePending")
+            | Some("DisabledWithPayloadRemovedPending") => {}
             other => bail!("feature {name}: state is {other:?} after dism"),
         }
-        if out.code == 3010 || after.as_deref().map(|s| s.contains("Pending")).unwrap_or(false) {
+        if out.code == 3010
+            || after
+                .as_deref()
+                .map(|s| s.contains("Pending"))
+                .unwrap_or(false)
+        {
             self.reboot = true;
         }
         self.changed += 1;
@@ -593,10 +809,21 @@ impl FixCtx {
 
 /// `State` line of `dism /online /get-featureinfo /featurename:<name> /English`.
 pub fn dism_state(name: &str) -> Option<String> {
-    let out = cmds::run_timeout(Tool::Dism, &["/online", "/get-featureinfo", &format!("/featurename:{name}"), "/English"], Duration::from_secs(180)).ok()?;
+    let out = cmds::run_timeout(
+        Tool::Dism,
+        &[
+            "/online",
+            "/get-featureinfo",
+            &format!("/featurename:{name}"),
+            "/English",
+        ],
+        Duration::from_secs(180),
+    )
+    .ok()?;
     out.out.lines().find_map(|l| {
         let t = l.trim();
-        t.strip_prefix("State").map(|r| r.trim_start_matches([' ', ':', '\t']).trim().to_string())
+        t.strip_prefix("State")
+            .map(|r| r.trim_start_matches([' ', ':', '\t']).trim().to_string())
     })
 }
 
@@ -620,7 +847,7 @@ pub fn tail_text(s: &str, max: usize) -> String {
 }
 
 /// Opens (once) the firewall policy COM object used while replaying the journal.
-fn get_fw<'a>(fw: &'a mut Option<Fw>) -> Result<&'a Fw> {
+fn get_fw(fw: &mut Option<Fw>) -> Result<&Fw> {
     if fw.is_none() {
         crate::sys::com::init_thread();
         *fw = Some(Fw::open()?);
@@ -637,7 +864,10 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
         }
         UndoOp::ServiceStart { name, old } => {
             scm::set_start(name, *old).with_context(|| format!("restore start type of {name}"))?;
-            Ok(format!("service {name}: start type back to {}", scm::start_name(*old)))
+            Ok(format!(
+                "service {name}: start type back to {}",
+                scm::start_name(*old)
+            ))
         }
         UndoOp::FirewallRule { change } => get_fw(fw)?.restore_change(change),
         UndoOp::FwRuleRemove { name } => {
@@ -649,29 +879,55 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
                 format!("firewall rule {name:?}: removed ({n})")
             })
         }
-        UndoOp::FwProfile { profile, old_enabled, old_blocked, what } => {
+        UndoOp::FwProfile {
+            profile,
+            old_enabled,
+            old_blocked,
+            what,
+        } => {
             let f = get_fw(fw)?;
             f.set_profile_enabled(*profile, *old_enabled)?;
             f.set_default_inbound_block(*profile, *old_blocked)?;
-            Ok(format!("firewall profile {what}: enabled={old_enabled}, default block={old_blocked}"))
+            Ok(format!(
+                "firewall profile {what}: enabled={old_enabled}, default block={old_blocked}"
+            ))
         }
-        UndoOp::FileAcl { path, old_sddl, protected } => {
-            security::apply_sddl(path, old_sddl, *protected).with_context(|| format!("restore ACL on {path}"))?;
+        UndoOp::FileAcl {
+            path,
+            old_sddl,
+            protected,
+        } => {
+            security::apply_sddl(path, old_sddl, *protected)
+                .with_context(|| format!("restore ACL on {path}"))?;
             Ok(format!("ACL restored: {path}"))
         }
         UndoOp::Audit { old } => {
             audit::set(old)?;
-            Ok(format!("audit policy restored ({} subcategories)", old.len()))
+            Ok(format!(
+                "audit policy restored ({} subcategories)",
+                old.len()
+            ))
         }
         UndoOp::LogSize { channel, old_bytes } => {
             if *old_bytes == 0 {
-                return Ok(format!("event log {channel}: size was not recorded, left as is"));
+                return Ok(format!(
+                    "event log {channel}: size was not recorded, left as is"
+                ));
             }
-            let out = cmds::run(Tool::Wevtutil, &["sl", channel, &format!("/ms:{old_bytes}")])?;
+            let out = cmds::run(
+                Tool::Wevtutil,
+                &["sl", channel, &format!("/ms:{old_bytes}")],
+            )?;
             if !out.ok() {
-                bail!("wevtutil sl {channel} /ms:{old_bytes} failed: {}", out.text());
+                bail!(
+                    "wevtutil sl {channel} /ms:{old_bytes} failed: {}",
+                    out.text()
+                );
             }
-            Ok(format!("event log {channel}: MaxSize back to {} MB", old_bytes / 1048576))
+            Ok(format!(
+                "event log {channel}: MaxSize back to {} MB",
+                old_bytes / 1048576
+            ))
         }
         UndoOp::FwLog { old } => {
             let mut lines = Vec::new();
@@ -682,35 +938,95 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
                     _ => "publicprofile",
                 };
                 let state = if *dropped { "enable" } else { "disable" };
-                let out = cmds::run(Tool::Netsh, &["advfirewall", "set", profile, "logging", "droppedconnections", state])?;
+                let out = cmds::run(
+                    Tool::Netsh,
+                    &[
+                        "advfirewall",
+                        "set",
+                        profile,
+                        "logging",
+                        "droppedconnections",
+                        state,
+                    ],
+                )?;
                 if !out.ok() {
-                    lines.push(format!("netsh {profile} logging {state}: failed ({})", out.code));
+                    lines.push(format!(
+                        "netsh {profile} logging {state}: failed ({})",
+                        out.code
+                    ));
                 }
                 if *size > 0 {
-                    let _ = cmds::run(Tool::Netsh, &["advfirewall", "set", profile, "logging", "maxfilesize", &size.to_string()]);
+                    let _ = cmds::run(
+                        Tool::Netsh,
+                        &[
+                            "advfirewall",
+                            "set",
+                            profile,
+                            "logging",
+                            "maxfilesize",
+                            &size.to_string(),
+                        ],
+                    );
                 }
             }
-            Ok(format!("firewall logging restored ({})", if lines.is_empty() { "ok".into() } else { lines.join("; ") }))
+            Ok(format!(
+                "firewall logging restored ({})",
+                if lines.is_empty() {
+                    "ok".into()
+                } else {
+                    lines.join("; ")
+                }
+            ))
         }
         UndoOp::SecPolBackup { file } => {
             let cfg = undo_dir.join(file);
             if !cfg.is_file() {
                 bail!("security policy backup {} is missing", cfg.display());
             }
-            let db = undo_dir.join("undo_secpol.sdb").to_string_lossy().to_string();
+            let db = undo_dir
+                .join("undo_secpol.sdb")
+                .to_string_lossy()
+                .to_string();
             let cfg_s = cfg.to_string_lossy().to_string();
-            let out = cmds::run(Tool::Secedit, &["/configure", "/db", &db, "/cfg", &cfg_s, "/areas", "SECURITYPOLICY"])?;
+            let out = cmds::run(
+                Tool::Secedit,
+                &[
+                    "/configure",
+                    "/db",
+                    &db,
+                    "/cfg",
+                    &cfg_s,
+                    "/areas",
+                    "SECURITYPOLICY",
+                ],
+            )?;
             if !out.ok() {
                 bail!("secedit restore failed: {}", tail_text(&out.text(), 200));
             }
             Ok("security policy restored from secpol_before.inf".into())
         }
         UndoOp::DismFeature { name } => {
-            let out = cmds::run_timeout(Tool::Dism, &["/online", "/enable-feature", &format!("/featurename:{name}"), "/all", "/norestart"], Duration::from_secs(600))?;
+            let out = cmds::run_timeout(
+                Tool::Dism,
+                &[
+                    "/online",
+                    "/enable-feature",
+                    &format!("/featurename:{name}"),
+                    "/all",
+                    "/norestart",
+                ],
+                Duration::from_secs(600),
+            )?;
             if !(out.code == 0 || out.code == 3010) {
-                bail!("dism enable-feature {name} failed (exit {}): {}", out.code, tail_text(&out.text(), 200));
+                bail!(
+                    "dism enable-feature {name} failed (exit {}): {}",
+                    out.code,
+                    tail_text(&out.text(), 200)
+                );
             }
-            Ok(format!("feature {name} enabled again (a reboot may be required)"))
+            Ok(format!(
+                "feature {name} enabled again (a reboot may be required)"
+            ))
         }
         UndoOp::UserFlags { name, old_flags } => {
             netapi::set_user_flags(name, *old_flags)?;
@@ -754,15 +1070,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dry_dir);
         {
             let mut c = FixCtx::new(true, &dry_dir).expect("dry ctx");
-            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("dry plan"), true);
-            assert!(fw.find_named(&name).expect("rules").is_empty(), "dry-run must not add a rule");
+            assert!(c
+                .fw_block_rule(
+                    &name,
+                    "unit test rule",
+                    6,
+                    "65000",
+                    crate::sys::fw::PROFILE_PUBLIC
+                )
+                .expect("dry plan"));
+            assert!(
+                fw.find_named(&name).expect("rules").is_empty(),
+                "dry-run must not add a rule"
+            );
         }
 
         let dir = std::env::temp_dir().join(format!("netsafe-test-undo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         {
             let mut c = FixCtx::new(false, &dir).expect("ctx");
-            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("add rule"), true);
+            assert!(c
+                .fw_block_rule(
+                    &name,
+                    "unit test rule",
+                    6,
+                    "65000",
+                    crate::sys::fw::PROFILE_PUBLIC
+                )
+                .expect("add rule"));
             assert_eq!(c.changed, 1);
             let found = fw.find_named(&name).expect("rules");
             assert_eq!(found.len(), 1, "rule should exist after add");
@@ -772,23 +1107,42 @@ mod tests {
             assert_eq!(found[0].profiles, crate::sys::fw::PROFILE_PUBLIC);
             assert_eq!(found[0].group, crate::catalog::ports::RULE_GROUP);
             // the created rule must count as global (port-wide) protection for its port
-            assert!(crate::checks::ports::block_rule_protects(&found[0], "TCP", 65000));
-            assert!(!crate::checks::ports::block_rule_protects(&found[0], "UDP", 65000));
+            assert!(crate::checks::ports::block_rule_protects(
+                &found[0], "TCP", 65000
+            ));
+            assert!(!crate::checks::ports::block_rule_protects(
+                &found[0], "UDP", 65000
+            ));
             // second call on the same state: idempotent, nothing new
-            assert_eq!(c.fw_block_rule(&name, "unit test rule", 6, "65000", crate::sys::fw::PROFILE_PUBLIC).expect("idempotent"), false);
+            assert!(!c
+                .fw_block_rule(
+                    &name,
+                    "unit test rule",
+                    6,
+                    "65000",
+                    crate::sys::fw::PROFILE_PUBLIC
+                )
+                .expect("idempotent"));
             assert_eq!(c.changed, 1);
         }
 
         // replay the journal in reverse (what `undo` does)
         let text = std::fs::read_to_string(dir.join("journal.jsonl")).expect("journal");
-        let ops: Vec<UndoOp> = text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<UndoOp>(l).expect("parse undo op")).collect();
+        let ops: Vec<UndoOp> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str::<UndoOp>(l).expect("parse undo op"))
+            .collect();
         assert_eq!(ops.len(), 1);
         let mut fw_opt = Some(Fw::open().expect("policy"));
         for op in ops.iter().rev() {
             let msg = apply_undo_op(op, &dir, &mut fw_opt).expect("undo op");
             assert!(msg.contains(&name), "{msg}");
         }
-        assert!(fw.find_named(&name).expect("rules").is_empty(), "rule should be gone after undo");
+        assert!(
+            fw.find_named(&name).expect("rules").is_empty(),
+            "rule should be gone after undo"
+        );
         // undo again: already absent -> still Ok (idempotent)
         let msg = apply_undo_op(&ops[0], &dir, &mut fw_opt).expect("undo again");
         assert!(msg.contains("already absent"), "{msg}");

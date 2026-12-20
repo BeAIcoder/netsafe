@@ -54,35 +54,168 @@ pub fn classify(name: &str, group: &str, app: &str, service: &str) -> Option<Rul
         return Some(RuleKind::DevTool);
     }
     // ---- Windows built-in groups (resource IDs in @FirewallAPI.dll are language neutral)
-    if g == "@firewallapi.dll,-28502" || contains_any(&n, &["file and printer sharing", "文件和打印机共享"]) || contains_any(&s, &["spoolsv", "lsass"]) {
+    if g == "@firewallapi.dll,-28502"
+        || contains_any(&n, &["file and printer sharing", "文件和打印机共享"])
+        || contains_any(&s, &["spoolsv", "lsass"])
+    {
         return Some(RuleKind::FileSharing);
     }
-    if g == "@firewallapi.dll,-32752" || contains_any(&n, &["network discovery", "网络发现", "ssdp", "upnp", "ws-discovery", "wsd", "fdrespub", "function discovery", "mDNS", "nbns", "netbios name", "netbios datagram", "llmnr"]) {
+    if g == "@firewallapi.dll,-32752"
+        || contains_any(
+            &n,
+            &[
+                "network discovery",
+                "网络发现",
+                "ssdp",
+                "upnp",
+                "ws-discovery",
+                "wsd",
+                "fdrespub",
+                "function discovery",
+                "mDNS",
+                "nbns",
+                "netbios name",
+                "netbios datagram",
+                "llmnr",
+            ],
+        )
+    {
         return Some(RuleKind::Discovery);
     }
-    if g == "@firewallapi.dll,-33012" || contains_any(&n, &["remote assistance", "远程协助", "remote desktop", "远程桌面", "winrm", "windows remote management", "remote service management", "windows admin center", "powershell remoting"]) {
+    if g == "@firewallapi.dll,-33012"
+        || contains_any(
+            &n,
+            &[
+                "remote assistance",
+                "远程协助",
+                "remote desktop",
+                "远程桌面",
+                "winrm",
+                "windows remote management",
+                "remote service management",
+                "windows admin center",
+                "powershell remoting",
+            ],
+        )
+    {
         return Some(RuleKind::RemoteAdmin);
     }
-    if contains_any(&n, &["wireless display", "无线显示器", "cast to device", "投影", "play to", "media streaming", "miracast", "wi-fi direct", "wifi direct", "wireless portable", "alljoyn", "proximity", "wfd"]) {
+    if contains_any(
+        &n,
+        &[
+            "wireless display",
+            "无线显示器",
+            "cast to device",
+            "投影",
+            "play to",
+            "media streaming",
+            "miracast",
+            "wi-fi direct",
+            "wifi direct",
+            "wireless portable",
+            "alljoyn",
+            "proximity",
+            "wfd",
+        ],
+    ) {
         return Some(RuleKind::Casting);
     }
-    if contains_any(&n, &["windows media player", "media player network", "wmpnetwk", "媒体播放器"]) {
+    if contains_any(
+        &n,
+        &[
+            "windows media player",
+            "media player network",
+            "wmpnetwk",
+            "媒体播放器",
+        ],
+    ) {
         return Some(RuleKind::MediaSharing);
     }
     None
 }
 
 const REMOTE_CONTROL_NAMES: &[&str] = &[
-    "todesk", "sunlogin", "向日葵", "awesun", "oray", "teamviewer", "anydesk", "rustdesk", "vnc", "ultraviewer", "netsupport", "radmin", "splashtop",
-    "parsec", "dameware", "screenconnect", "logmein", "ammyy", "gameviewer", "chromoting", "chrome remote desktop", "workbuddy", "帮我吧", "爱思远控",
+    "todesk",
+    "sunlogin",
+    "向日葵",
+    "awesun",
+    "oray",
+    "teamviewer",
+    "anydesk",
+    "rustdesk",
+    "vnc",
+    "ultraviewer",
+    "netsupport",
+    "radmin",
+    "splashtop",
+    "parsec",
+    "dameware",
+    "screenconnect",
+    "logmein",
+    "ammyy",
+    "gameviewer",
+    "chromoting",
+    "chrome remote desktop",
+    "workbuddy",
+    "帮我吧",
+    "爱思远控",
 ];
 const REMOTE_CONTROL_APPS: &[&str] = &[
-    "\\todesk\\", "\\sunlogin", "\\oray", "\\awesun", "\\teamviewer\\", "\\anydesk\\", "\\rustdesk", "\\remoting_host.exe", "tvnserver.exe", "winvnc", "uvnc",
-    "ultraviewer", "client32.exe", "rserver3.exe", "srserver.exe", "parsecd.exe", "dntus", "screenconnect", "logmein", "ammyy", "gameviewer", "\\workbuddy",
+    "\\todesk\\",
+    "\\sunlogin",
+    "\\oray",
+    "\\awesun",
+    "\\teamviewer\\",
+    "\\anydesk\\",
+    "\\rustdesk",
+    "\\remoting_host.exe",
+    "tvnserver.exe",
+    "winvnc",
+    "uvnc",
+    "ultraviewer",
+    "client32.exe",
+    "rserver3.exe",
+    "srserver.exe",
+    "parsecd.exe",
+    "dntus",
+    "screenconnect",
+    "logmein",
+    "ammyy",
+    "gameviewer",
+    "\\workbuddy",
 ];
-const DEV_NAMES: &[&str] = &["node.js", "python", "ollama", "lm studio", "jupyter", "comfyui", "vite", "webpack", "dev server", "localhost", "trae", "kimi", "tabbit", "wps comate", "comfy"];
+const DEV_NAMES: &[&str] = &[
+    "node.js",
+    "python",
+    "ollama",
+    "lm studio",
+    "jupyter",
+    "comfyui",
+    "vite",
+    "webpack",
+    "dev server",
+    "localhost",
+    "trae",
+    "kimi",
+    "tabbit",
+    "wps comate",
+    "comfy",
+];
 const DEV_APPS: &[&str] = &[
-    "\\nodejs\\node.exe", "\\python", "python.exe", "pythonw.exe", "ollama.exe", "lm studio", "jupyter", "comfyui", "trae", "kimi.exe", "tabbit", "comate", "code.exe", "cursor.exe",
+    "\\nodejs\\node.exe",
+    "\\python",
+    "python.exe",
+    "pythonw.exe",
+    "ollama.exe",
+    "lm studio",
+    "jupyter",
+    "comfyui",
+    "trae",
+    "kimi.exe",
+    "tabbit",
+    "comate",
+    "code.exe",
+    "cursor.exe",
 ];
 
 #[cfg(test)]
@@ -91,12 +224,58 @@ mod tests {
 
     #[test]
     fn classifies_common_rules() {
-        assert_eq!(classify("ToDesk Service", "", r"C:\Program Files\ToDesk\ToDesk.exe", ""), Some(RuleKind::RemoteControl));
-        assert_eq!(classify("文件和打印机共享 (回显请求 - ICMPv4-In)", "@FirewallAPI.dll,-28502", "System", ""), Some(RuleKind::FileSharing));
-        assert_eq!(classify("网络发现 (SSDP-In)", "@FirewallAPI.dll,-32752", "System", ""), Some(RuleKind::Discovery));
-        assert_eq!(classify("远程桌面 - 用户模式(TCP-In)", "", "System", "TermService"), Some(RuleKind::RemoteAdmin));
-        assert_eq!(classify("Node.js: Server-side JavaScript", "", r"C:\Program Files\nodejs\node.exe", ""), Some(RuleKind::DevTool));
-        assert_eq!(classify("Some random app", "", r"C:\Program Files\Vendor\app.exe", ""), None);
-        assert_eq!(classify("Wi-Fi Direct", "", "System", ""), Some(RuleKind::Casting));
+        assert_eq!(
+            classify(
+                "ToDesk Service",
+                "",
+                r"C:\Program Files\ToDesk\ToDesk.exe",
+                ""
+            ),
+            Some(RuleKind::RemoteControl)
+        );
+        assert_eq!(
+            classify(
+                "文件和打印机共享 (回显请求 - ICMPv4-In)",
+                "@FirewallAPI.dll,-28502",
+                "System",
+                ""
+            ),
+            Some(RuleKind::FileSharing)
+        );
+        assert_eq!(
+            classify(
+                "网络发现 (SSDP-In)",
+                "@FirewallAPI.dll,-32752",
+                "System",
+                ""
+            ),
+            Some(RuleKind::Discovery)
+        );
+        assert_eq!(
+            classify("远程桌面 - 用户模式(TCP-In)", "", "System", "TermService"),
+            Some(RuleKind::RemoteAdmin)
+        );
+        assert_eq!(
+            classify(
+                "Node.js: Server-side JavaScript",
+                "",
+                r"C:\Program Files\nodejs\node.exe",
+                ""
+            ),
+            Some(RuleKind::DevTool)
+        );
+        assert_eq!(
+            classify(
+                "Some random app",
+                "",
+                r"C:\Program Files\Vendor\app.exe",
+                ""
+            ),
+            None
+        );
+        assert_eq!(
+            classify("Wi-Fi Direct", "", "System", ""),
+            Some(RuleKind::Casting)
+        );
     }
 }

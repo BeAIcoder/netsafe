@@ -44,11 +44,17 @@ mod probe {
         }
         let notepad = format!(r"{}\notepad.exe", sysinfo::system32_dir());
         let s = process::verify(&notepad, true);
-        eprintln!("notepad sig={:?} code=0x{:08X} signer={:?} company={:?} version={:?}", s.sig, s.code as u32, s.signer, s.company, s.file_version);
+        eprintln!(
+            "notepad sig={:?} code=0x{:08X} signer={:?} company={:?} version={:?}",
+            s.sig, s.code as u32, s.signer, s.company, s.file_version
+        );
         match netapi::users() {
             Ok(u) => {
                 for x in &u {
-                    eprintln!("user name={} sid={} flags=0x{:X} priv={} logon={}", x.name, x.sid, x.flags, x.priv_level, x.last_logon);
+                    eprintln!(
+                        "user name={} sid={} flags=0x{:X} priv={} logon={}",
+                        x.name, x.sid, x.flags, x.priv_level, x.last_logon
+                    );
                 }
             }
             Err(e) => eprintln!("users error: {e:#}"),

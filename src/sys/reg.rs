@@ -43,7 +43,10 @@ impl Root {
 }
 
 fn decode_string(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
     let s = String::from_utf16_lossy(&units);
     s.trim_end_matches('\0').to_string()
 }
@@ -51,7 +54,10 @@ fn decode_string(bytes: &[u8]) -> String {
 /// REG_MULTI_SZ: NUL separated strings with a final empty string. Nothing after the first empty
 /// string is part of the value.
 fn decode_multi(bytes: &[u8]) -> Vec<String> {
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
     let s = String::from_utf16_lossy(&units);
     let mut out: Vec<String> = vec![];
     for part in s.split('\0') {
@@ -115,9 +121,16 @@ fn regtype_num(t: &RegType) -> u32 {
 pub fn get_u32(root: Root, path: &str, name: &str) -> io::Result<u32> {
     let v = get_raw(root, path, name)?;
     match kind(&v) {
-        REG_DWORD if v.bytes.len() >= 4 => Ok(u32::from_le_bytes([v.bytes[0], v.bytes[1], v.bytes[2], v.bytes[3]])),
-        REG_QWORD if v.bytes.len() >= 8 => Ok(u64::from_le_bytes(v.bytes[..8].try_into().unwrap()) as u32),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not an integer value")),
+        REG_DWORD if v.bytes.len() >= 4 => Ok(u32::from_le_bytes([
+            v.bytes[0], v.bytes[1], v.bytes[2], v.bytes[3],
+        ])),
+        REG_QWORD if v.bytes.len() >= 8 => {
+            Ok(u64::from_le_bytes(v.bytes[..8].try_into().unwrap()) as u32)
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an integer value",
+        )),
     }
 }
 
@@ -125,8 +138,13 @@ pub fn get_u64(root: Root, path: &str, name: &str) -> io::Result<u64> {
     let v = get_raw(root, path, name)?;
     match kind(&v) {
         REG_QWORD if v.bytes.len() >= 8 => Ok(u64::from_le_bytes(v.bytes[..8].try_into().unwrap())),
-        REG_DWORD if v.bytes.len() >= 4 => Ok(u32::from_le_bytes(v.bytes[..4].try_into().unwrap()) as u64),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not an integer value")),
+        REG_DWORD if v.bytes.len() >= 4 => {
+            Ok(u32::from_le_bytes(v.bytes[..4].try_into().unwrap()) as u64)
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not an integer value",
+        )),
     }
 }
 
@@ -135,7 +153,10 @@ pub fn get_string(root: Root, path: &str, name: &str) -> io::Result<String> {
     let v = get_raw(root, path, name)?;
     match kind(&v) {
         REG_SZ | REG_EXPAND_SZ => Ok(decode_string(&v.bytes)),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not a string value")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a string value",
+        )),
     }
 }
 
@@ -143,7 +164,10 @@ pub fn get_multi_sz(root: Root, path: &str, name: &str) -> io::Result<Vec<String
     let v = get_raw(root, path, name)?;
     match kind(&v) {
         REG_MULTI_SZ | REG_SZ => Ok(decode_multi(&v.bytes)),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not a multi-string value")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a multi-string value",
+        )),
     }
 }
 
@@ -196,7 +220,12 @@ fn write_raw(root: Root, path: &str, name: &str, kind: u32, data: Vec<u8>) -> io
             REG_DWORD => RegType::REG_DWORD,
             REG_MULTI_SZ => RegType::REG_MULTI_SZ,
             REG_QWORD => RegType::REG_QWORD,
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unsupported registry type")),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "unsupported registry type",
+                ))
+            }
         },
     };
     key.set_raw_value(name, &rv)
@@ -259,17 +288,43 @@ pub struct RegSnapshot {
 impl RegSnapshot {
     pub fn describe(&self) -> String {
         if self.existed {
-            format!("{}\\{}\\{} = <{} bytes, type {}>", self.root.display(), self.path, self.name, self.data.len(), self.kind)
+            format!(
+                "{}\\{}\\{} = <{} bytes, type {}>",
+                self.root.display(),
+                self.path,
+                self.name,
+                self.data.len(),
+                self.kind
+            )
         } else {
-            format!("{}\\{}\\{} (did not exist)", self.root.display(), self.path, self.name)
+            format!(
+                "{}\\{}\\{} (did not exist)",
+                self.root.display(),
+                self.path,
+                self.name
+            )
         }
     }
 }
 
 pub fn snapshot(root: Root, path: &str, name: &str) -> RegSnapshot {
     match get_raw(root, path, name) {
-        Ok(v) => RegSnapshot { root, path: path.to_string(), name: name.to_string(), existed: true, kind: kind(&v), data: v.bytes },
-        Err(_) => RegSnapshot { root, path: path.to_string(), name: name.to_string(), existed: false, kind: 0, data: vec![] },
+        Ok(v) => RegSnapshot {
+            root,
+            path: path.to_string(),
+            name: name.to_string(),
+            existed: true,
+            kind: kind(&v),
+            data: v.bytes,
+        },
+        Err(_) => RegSnapshot {
+            root,
+            path: path.to_string(),
+            name: name.to_string(),
+            existed: false,
+            kind: 0,
+            data: vec![],
+        },
     }
 }
 
@@ -312,7 +367,16 @@ mod tests {
         let items = vec!["a".to_string(), "b c".to_string()];
         assert_eq!(decode_multi(&encode_multi(&items)), items);
         assert_eq!(decode_multi(&[]), Vec::<String>::new());
-        assert_eq!(decode_string("hi\0\0".encode_utf16().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>().as_slice()), "hi");
+        assert_eq!(
+            decode_string(
+                "hi\0\0"
+                    .encode_utf16()
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect::<Vec<u8>>()
+                    .as_slice()
+            ),
+            "hi"
+        );
     }
 
     #[test]

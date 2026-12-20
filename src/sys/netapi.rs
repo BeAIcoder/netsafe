@@ -17,7 +17,6 @@ pub struct Share {
     pub current_uses: u32,
 }
 
-const STYPE_DISKTREE: u32 = 0;
 const STYPE_PRINTQ: u32 = 1;
 const STYPE_DEVICE: u32 = 2;
 const STYPE_IPC: u32 = 3;
@@ -56,7 +55,11 @@ impl LocalUser {
 
     /// Last part of the SID: 500 = built-in Administrator, 501 = Guest.
     pub fn rid(&self) -> u32 {
-        self.sid.rsplit('-').next().and_then(|r| r.parse().ok()).unwrap_or(0)
+        self.sid
+            .rsplit('-')
+            .next()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(0)
     }
 }
 
@@ -84,12 +87,18 @@ fn check(rc: u32, what: &str) -> Result<()> {
         return Ok(());
     }
     let e = WIN32_ERROR(rc);
-    Err(anyhow!("{what}: {} ({})", windows::core::Error::from(e), rc))
+    Err(anyhow!(
+        "{what}: {} ({})",
+        windows::core::Error::from(e),
+        rc
+    ))
 }
 
 fn free(buf: *mut u8) {
     unsafe {
-        let _ = windows::Win32::NetworkManagement::NetManagement::NetApiBufferFree(Some(buf as *const _));
+        let _ = windows::Win32::NetworkManagement::NetManagement::NetApiBufferFree(Some(
+            buf as *const _,
+        ));
     }
 }
 
@@ -106,9 +115,13 @@ fn sid_text(psid: windows::Win32::Security::PSID) -> String {
     }
     let mut s = windows::core::PWSTR::null();
     unsafe {
-        if windows::Win32::Security::Authorization::ConvertSidToStringSidW(psid, &mut s).is_ok() && !s.is_null() {
+        if windows::Win32::Security::Authorization::ConvertSidToStringSidW(psid, &mut s).is_ok()
+            && !s.is_null()
+        {
             let t = s.to_string().unwrap_or_default();
-            windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(s.0 as *mut _)));
+            windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(
+                s.0 as *mut _,
+            )));
             return t;
         }
     }
@@ -121,7 +134,17 @@ pub fn shares() -> Result<Vec<Share>> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut read = 0u32;
     let mut total = 0u32;
-    let rc = unsafe { NetShareEnum(PCWSTR::null(), 502, &mut buf, MAX_PREFERRED_LENGTH, &mut read, &mut total, None) };
+    let rc = unsafe {
+        NetShareEnum(
+            PCWSTR::null(),
+            502,
+            &mut buf,
+            MAX_PREFERRED_LENGTH,
+            &mut read,
+            &mut total,
+            None,
+        )
+    };
     check(rc, "NetShareEnum")?;
     let mut out = Vec::new();
     for i in 0..read as usize {
@@ -143,7 +166,11 @@ pub fn shares() -> Result<Vec<Share>> {
             path: pws(s.shi502_path),
             remark: pws(s.shi502_remark),
             special: t & STYPE_SPECIAL != 0,
-            sddl: if s.shi502_security_descriptor.0.is_null() { None } else { super::security::sd_to_sddl(s.shi502_security_descriptor).ok() },
+            sddl: if s.shi502_security_descriptor.0.is_null() {
+                None
+            } else {
+                super::security::sd_to_sddl(s.shi502_security_descriptor).ok()
+            },
             current_uses: s.shi502_current_uses,
         });
     }
@@ -155,7 +182,9 @@ pub fn shares() -> Result<Vec<Share>> {
 
 /// Local user accounts (not machine or trust accounts).
 pub fn users() -> Result<Vec<LocalUser>> {
-    use windows::Win32::NetworkManagement::NetManagement::{NetUserEnum, FILTER_NORMAL_ACCOUNT, USER_INFO_3};
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetUserEnum, FILTER_NORMAL_ACCOUNT, USER_INFO_3,
+    };
     let mut out = Vec::new();
     let mut resume: u32 = 0;
     loop {
@@ -164,7 +193,18 @@ pub fn users() -> Result<Vec<LocalUser>> {
         let mut total = 0u32;
         // level 3 lists every normal account; level 4 is not accepted by NetUserEnum on a member
         // workstation (ERROR_INVALID_LEVEL), so the SID is read per account with NetUserGetInfo.
-        let rc = unsafe { NetUserEnum(PCWSTR::null(), 3, FILTER_NORMAL_ACCOUNT, &mut buf, 0xFFFF_FFFF, &mut read, &mut total, Some(&mut resume)) };
+        let rc = unsafe {
+            NetUserEnum(
+                PCWSTR::null(),
+                3,
+                FILTER_NORMAL_ACCOUNT,
+                &mut buf,
+                0xFFFF_FFFF,
+                &mut read,
+                &mut total,
+                Some(&mut resume),
+            )
+        };
         if rc != 0 && rc != ERROR_MORE_DATA.0 {
             check(rc, "NetUserEnum")?;
         }
@@ -214,7 +254,9 @@ fn user_sid(name: &str) -> Option<String> {
 
 /// Password and lockout policy of the machine.
 pub fn policy() -> Result<Policy> {
-    use windows::Win32::NetworkManagement::NetManagement::{NetUserModalsGet, USER_MODALS_INFO_0, USER_MODALS_INFO_3};
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetUserModalsGet, USER_MODALS_INFO_0, USER_MODALS_INFO_3,
+    };
     let mut p = Policy::default();
     let mut buf: *mut u8 = std::ptr::null_mut();
     let rc = unsafe { NetUserModalsGet(PCWSTR::null(), 0, &mut buf) };
@@ -239,19 +281,35 @@ pub fn policy() -> Result<Policy> {
 
 /// Members of a local group, e.g. `Administrators`.
 pub fn local_group_members(group: &str) -> Result<Vec<GroupMember>> {
-    use windows::Win32::NetworkManagement::NetManagement::{NetLocalGroupGetMembers, LOCALGROUP_MEMBERS_INFO_2};
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetLocalGroupGetMembers, LOCALGROUP_MEMBERS_INFO_2,
+    };
     let g: Vec<u16> = group.encode_utf16().chain(std::iter::once(0)).collect();
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut read = 0u32;
     let mut total = 0u32;
-    let rc = unsafe { NetLocalGroupGetMembers(PCWSTR::null(), PCWSTR(g.as_ptr()), 2, &mut buf, 0xFFFF_FFFF, &mut read, &mut total, None) };
+    let rc = unsafe {
+        NetLocalGroupGetMembers(
+            PCWSTR::null(),
+            PCWSTR(g.as_ptr()),
+            2,
+            &mut buf,
+            0xFFFF_FFFF,
+            &mut read,
+            &mut total,
+            None,
+        )
+    };
     if rc != 0 && rc != ERROR_MORE_DATA.0 {
         check(rc, "NetLocalGroupGetMembers")?;
     }
     let mut out = Vec::new();
     for i in 0..read as usize {
         let m = unsafe { &*(buf as *const LOCALGROUP_MEMBERS_INFO_2).add(i) };
-        out.push(GroupMember { name: pws(m.lgrmi2_domainandname), sid: sid_text(m.lgrmi2_sid) });
+        out.push(GroupMember {
+            name: pws(m.lgrmi2_domainandname),
+            sid: sid_text(m.lgrmi2_sid),
+        });
     }
     if !buf.is_null() {
         free(buf);
@@ -261,7 +319,9 @@ pub fn local_group_members(group: &str) -> Result<Vec<GroupMember>> {
 
 /// Is the machine a member of an Active Directory domain?
 pub fn domain_joined() -> Result<bool> {
-    use windows::Win32::NetworkManagement::NetManagement::{NetGetJoinInformation, NETSETUP_JOIN_STATUS};
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetGetJoinInformation, NETSETUP_JOIN_STATUS,
+    };
     let mut name = windows::core::PWSTR::null();
     let mut status = NETSETUP_JOIN_STATUS(0);
     let rc = unsafe { NetGetJoinInformation(PCWSTR::null(), &mut name, &mut status) };
@@ -274,15 +334,30 @@ pub fn domain_joined() -> Result<bool> {
 
 /// Current account flags of a local user (from `users()`).
 pub fn user_flags(name: &str) -> Result<Option<u32>> {
-    Ok(users()?.into_iter().find(|u| u.name.eq_ignore_ascii_case(name)).map(|u| u.flags))
+    Ok(users()?
+        .into_iter()
+        .find(|u| u.name.eq_ignore_ascii_case(name))
+        .map(|u| u.flags))
 }
 
 /// Replaces the flags of a local user (`NetUserSetInfo` level 1008), e.g. to set UF_ACCOUNTDISABLE.
 pub fn set_user_flags(name: &str, flags: u32) -> Result<()> {
-    use windows::Win32::NetworkManagement::NetManagement::{NetUserSetInfo, USER_ACCOUNT_FLAGS, USER_INFO_1008};
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetUserSetInfo, USER_ACCOUNT_FLAGS, USER_INFO_1008,
+    };
     let n: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let info = USER_INFO_1008 { usri1008_flags: USER_ACCOUNT_FLAGS(flags) };
-    let rc = unsafe { NetUserSetInfo(PCWSTR::null(), PCWSTR(n.as_ptr()), 1008, &info as *const USER_INFO_1008 as *const u8, None) };
+    let info = USER_INFO_1008 {
+        usri1008_flags: USER_ACCOUNT_FLAGS(flags),
+    };
+    let rc = unsafe {
+        NetUserSetInfo(
+            PCWSTR::null(),
+            PCWSTR(n.as_ptr()),
+            1008,
+            &info as *const USER_INFO_1008 as *const u8,
+            None,
+        )
+    };
     check(rc, &format!("NetUserSetInfo {name}"))
 }
 
@@ -293,8 +368,13 @@ mod tests {
     #[test]
     fn reads_accounts_and_policy() {
         let u = users().expect("users");
-        assert!(u.iter().any(|x| x.rid() == 500), "built-in Administrator missing");
-        assert!(u.iter().all(|x| x.sid.starts_with("S-1-5-21-") || x.rid() >= 500));
+        assert!(
+            u.iter().any(|x| x.rid() == 500),
+            "built-in Administrator missing"
+        );
+        assert!(u
+            .iter()
+            .all(|x| x.sid.starts_with("S-1-5-21-") || x.rid() >= 500));
         let p = policy().expect("policy");
         assert!(p.min_password_len <= 32);
         let admins = local_group_members("Administrators").expect("administrators");

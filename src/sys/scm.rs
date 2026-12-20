@@ -3,13 +3,14 @@ use anyhow::{anyhow, Context, Result};
 use windows::core::{HRESULT, PCWSTR};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA};
 use windows::Win32::System::Services::{
-    ChangeServiceConfigW, CloseServiceHandle, ControlService, EnumServicesStatusExW, OpenSCManagerW, OpenServiceW,
-    QueryServiceConfig2W, QueryServiceConfigW, QueryServiceStatusEx, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW,
-    ENUM_SERVICE_TYPE, QUERY_SERVICE_CONFIGW, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT,
-    SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
-    SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG,
-    SERVICE_QUERY_STATUS, SERVICE_START, SERVICE_START_TYPE, SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP, SERVICE_WIN32,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, EnumServicesStatusExW,
+    OpenSCManagerW, OpenServiceW, QueryServiceConfig2W, QueryServiceConfigW, QueryServiceStatusEx,
+    StartServiceW, ENUM_SERVICE_STATUS_PROCESSW, ENUM_SERVICE_TYPE, QUERY_SERVICE_CONFIGW,
+    SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_ENUMERATE_SERVICE,
+    SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+    SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO, SERVICE_ERROR, SERVICE_NO_CHANGE,
+    SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_START, SERVICE_START_TYPE,
+    SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_WIN32,
 };
 
 pub const BOOT_START: u32 = 0;
@@ -70,8 +71,14 @@ impl Drop for Scm {
 }
 
 fn open_scm() -> Result<Scm> {
-    let h = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE) }
-        .map_err(|e| anyhow!("OpenSCManager: {e}"))?;
+    let h = unsafe {
+        OpenSCManagerW(
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE,
+        )
+    }
+    .map_err(|e| anyhow!("OpenSCManager: {e}"))?;
     Ok(Scm(h))
 }
 
@@ -96,8 +103,17 @@ fn read_config(h: SC_HANDLE) -> Result<(u32, String, String, bool, String)> {
         let mut delayed = false;
         let mut d = [0u8; 16];
         let mut dn = 0u32;
-        if QueryServiceConfig2W(h, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some(&mut d), &mut dn).is_ok() {
-            delayed = (*(d.as_ptr() as *const SERVICE_DELAYED_AUTO_START_INFO)).fDelayedAutostart.as_bool();
+        if QueryServiceConfig2W(
+            h,
+            SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+            Some(&mut d),
+            &mut dn,
+        )
+        .is_ok()
+        {
+            delayed = (*(d.as_ptr() as *const SERVICE_DELAYED_AUTO_START_INFO))
+                .fDelayedAutostart
+                .as_bool();
         }
         Ok((start, path, account, delayed, display))
     }
@@ -126,7 +142,10 @@ pub fn query_all() -> Result<Vec<ServiceInfo>> {
         };
         match r {
             Ok(()) => break returned as usize,
-            Err(e) if e.code() == HRESULT::from_win32(ERROR_MORE_DATA.0) || e.code() == HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) => {
+            Err(e)
+                if e.code() == HRESULT::from_win32(ERROR_MORE_DATA.0)
+                    || e.code() == HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) =>
+            {
                 // 10% head room: services can be installed between the two calls
                 buf = vec![0u8; needed as usize + needed as usize / 10 + 1024];
             }
@@ -148,7 +167,11 @@ pub fn query_all() -> Result<Vec<ServiceInfo>> {
             pid: e.ServiceStatusProcess.dwProcessId,
         };
         unsafe {
-            if let Ok(h) = OpenServiceW(scm.0, PCWSTR(wide(&info.name).as_ptr()), SERVICE_QUERY_CONFIG) {
+            if let Ok(h) = OpenServiceW(
+                scm.0,
+                PCWSTR(wide(&info.name).as_ptr()),
+                SERVICE_QUERY_CONFIG,
+            ) {
                 if let Ok(c) = read_config(h) {
                     info.start = c.0;
                     info.path = c.1;
@@ -167,8 +190,14 @@ pub fn query_all() -> Result<Vec<ServiceInfo>> {
 /// One service by its service name.
 pub fn query(name: &str) -> Result<ServiceInfo> {
     let scm = open_scm()?;
-    let h = unsafe { OpenServiceW(scm.0, PCWSTR(wide(name).as_ptr()), SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS) }
-        .map_err(|e| anyhow!("OpenService {name}: {e}"))?;
+    let h = unsafe {
+        OpenServiceW(
+            scm.0,
+            PCWSTR(wide(name).as_ptr()),
+            SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS,
+        )
+    }
+    .map_err(|e| anyhow!("OpenService {name}: {e}"))?;
     let mut sbuf = [0u8; 64];
     let mut needed = 0u32;
     let (state, pid) = unsafe {
@@ -187,7 +216,16 @@ pub fn query(name: &str) -> Result<ServiceInfo> {
         r
     }
     .context("QueryServiceConfig")?;
-    Ok(ServiceInfo { name: name.to_string(), display: c.4, state, start: c.0, path: c.1, account: c.2, delayed_auto: c.3, pid })
+    Ok(ServiceInfo {
+        name: name.to_string(),
+        display: c.4,
+        state,
+        start: c.0,
+        path: c.1,
+        account: c.2,
+        delayed_auto: c.3,
+        pid,
+    })
 }
 
 /// Changes the start type of a service.
@@ -250,7 +288,10 @@ mod tests {
         assert!(all.len() > 50);
         let w32 = all.iter().find(|s| s.name == "wuauserv").expect("wuauserv");
         assert_eq!(w32.start, DEMAND_START);
-        assert!(all.iter().all(|s| s.start <= DISABLED), "a start type could not be read");
+        assert!(
+            all.iter().all(|s| s.start <= DISABLED),
+            "a start type could not be read"
+        );
     }
 
     #[test]

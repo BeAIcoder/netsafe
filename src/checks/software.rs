@@ -15,12 +15,75 @@ use crate::sys::{process, security, sysinfo};
 use crate::{t, tf};
 
 pub fn register(v: &mut Vec<CheckDef>) {
-    add(v, "installed_software", Domain::Software, 3, false, || t!("已安装软件与老旧/停服版本", "Installed software and outdated / end-of-life versions"), installed_software);
-    add(v, "browsers", Domain::Software, 2, false, || t!("浏览器版本", "Browser versions"), browsers);
-    add(v, "browser_extensions", Domain::Software, 5, false, || t!("浏览器扩展权限", "Browser extension permissions"), browser_extensions);
-    add(v, "path_writable", Domain::Software, 2, false, || t!("系统 PATH 中的可写目录", "Writable directories on the system PATH"), path_writable);
-    add(v, "dotnet_framework", Domain::Software, 1, false, || t!(".NET Framework 版本", ".NET Framework version"), dotnet_framework);
-    add(v, "license_compliance", Domain::Software, 2, false, || t!("软件许可合规（Office / Adobe / Autodesk）", "Software license compliance (Office / Adobe / Autodesk)"), license_compliance);
+    add(
+        v,
+        "installed_software",
+        Domain::Software,
+        3,
+        false,
+        || {
+            t!(
+                "已安装软件与老旧/停服版本",
+                "Installed software and outdated / end-of-life versions"
+            )
+        },
+        installed_software,
+    );
+    add(
+        v,
+        "browsers",
+        Domain::Software,
+        2,
+        false,
+        || t!("浏览器版本", "Browser versions"),
+        browsers,
+    );
+    add(
+        v,
+        "browser_extensions",
+        Domain::Software,
+        5,
+        true,
+        || t!("浏览器扩展权限", "Browser extension permissions"),
+        browser_extensions,
+    );
+    add(
+        v,
+        "path_writable",
+        Domain::Software,
+        2,
+        false,
+        || {
+            t!(
+                "系统 PATH 中的可写目录",
+                "Writable directories on the system PATH"
+            )
+        },
+        path_writable,
+    );
+    add(
+        v,
+        "dotnet_framework",
+        Domain::Software,
+        1,
+        false,
+        || t!(".NET Framework 版本", ".NET Framework version"),
+        dotnet_framework,
+    );
+    add(
+        v,
+        "license_compliance",
+        Domain::Software,
+        2,
+        false,
+        || {
+            t!(
+                "软件许可合规（Office / Adobe / Autodesk）",
+                "Software license compliance (Office / Adobe / Autodesk)"
+            )
+        },
+        license_compliance,
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -35,11 +98,20 @@ fn installed_apps() -> Vec<App> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut roots: Vec<(Root, String)> = vec![
-        (Root::Lm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall".into()),
-        (Root::Lm, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall".into()),
+        (
+            Root::Lm,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall".into(),
+        ),
+        (
+            Root::Lm,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall".into(),
+        ),
     ];
     for sid in reg::loaded_user_sids() {
-        roots.push((Root::U, format!(r"{sid}\Software\Microsoft\Windows\CurrentVersion\Uninstall")));
+        roots.push((
+            Root::U,
+            format!(r"{sid}\Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ));
     }
     for (root, base) in roots {
         for key in reg::enum_keys(root, &base) {
@@ -47,7 +119,10 @@ fn installed_apps() -> Vec<App> {
             if reg::get_u32_opt(root, &p, "SystemComponent") == Some(1) {
                 continue;
             }
-            if reg::get_string_opt(root, &p, "ParentKeyName").map(|s| !s.is_empty()).unwrap_or(false) {
+            if reg::get_string_opt(root, &p, "ParentKeyName")
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+            {
                 continue;
             }
             if let Some(rt) = reg::get_string_opt(root, &p, "ReleaseType") {
@@ -68,12 +143,18 @@ fn installed_apps() -> Vec<App> {
             out.push(App {
                 name: name.trim().to_string(),
                 version: version.trim().to_string(),
-                publisher: reg::get_string_opt(root, &p, "Publisher").unwrap_or_default().trim().to_string(),
-                location: reg::get_string_opt(root, &p, "InstallLocation").unwrap_or_default().trim().to_string(),
+                publisher: reg::get_string_opt(root, &p, "Publisher")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                location: reg::get_string_opt(root, &p, "InstallLocation")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
             });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 
@@ -82,7 +163,10 @@ fn installed_software(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let ms = |a: &App| -> bool {
         let p = a.publisher.to_ascii_lowercase();
         let n = a.name.to_ascii_lowercase();
-        p.starts_with("microsoft corporation") || n.starts_with("microsoft") || n.starts_with("windows ") || p.starts_with("microsoft")
+        p.starts_with("microsoft corporation")
+            || n.starts_with("microsoft")
+            || n.starts_with("windows ")
+            || p.starts_with("microsoft")
     };
     let mut out = Vec::new();
     for a in &apps {
@@ -91,24 +175,55 @@ fn installed_software(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             if !nl.contains(r.name) {
                 continue;
             }
-            let too_old = if a.version.is_empty() { true } else { software::cmp_versions(&a.version, r.min_safe) == std::cmp::Ordering::Less };
+            let too_old = if a.version.is_empty() {
+                true
+            } else {
+                software::cmp_versions(&a.version, r.min_safe) == std::cmp::Ordering::Less
+            };
             if !too_old {
                 continue;
             }
-            let sev = if r.sev <= 1 { Severity::Medium } else { Severity::Low };
-            let title = if r.min_safe == "99.0" {
-                tf!("已停服 / 应替换的软件：{} {}", "End-of-life or superseded software: {} {}", a.name, a.version)
+            let sev = if r.sev <= 1 {
+                Severity::Medium
             } else {
-                tf!("软件版本过旧：{} {}（建议 ≥ {}）", "Outdated software: {} {} (recommend >= {})", a.name, a.version, r.min_safe)
+                Severity::Low
+            };
+            let title = if r.min_safe == "99.0" {
+                tf!(
+                    "已停服 / 应替换的软件：{} {}",
+                    "End-of-life or superseded software: {} {}",
+                    a.name,
+                    a.version
+                )
+            } else {
+                tf!(
+                    "软件版本过旧：{} {}（建议 ≥ {}）",
+                    "Outdated software: {} {} (recommend >= {})",
+                    a.name,
+                    a.version,
+                    r.min_safe
+                )
             };
             let mut f = ctx.finding(sev, title);
             f.detail = t!(r.zh, r.en);
             f.evidence = vec![format!(
                 "{} {} | publisher: {} | location: {}",
                 a.name,
-                if a.version.is_empty() { "(version unknown)" } else { &a.version },
-                if a.publisher.is_empty() { "-" } else { &a.publisher },
-                if a.location.is_empty() { "-" } else { &a.location }
+                if a.version.is_empty() {
+                    "(version unknown)"
+                } else {
+                    &a.version
+                },
+                if a.publisher.is_empty() {
+                    "-"
+                } else {
+                    &a.publisher
+                },
+                if a.location.is_empty() {
+                    "-"
+                } else {
+                    &a.location
+                }
             )];
             f.advice = if r.min_safe == "99.0" {
                 t!("如不再需要请卸载；仍要使用请改用受支持的替代品或厂商当前版本。", "Uninstall if no longer needed; otherwise switch to a supported replacement or the vendor's current version.")
@@ -118,16 +233,43 @@ fn installed_software(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             out.push(f);
         }
     }
-    let third_party: Vec<String> = apps.iter().filter(|a| !ms(a)).map(|a| format!("{} {} ({})", a.name, if a.version.is_empty() { "-" } else { &a.version }, if a.publisher.is_empty() { "-" } else { &a.publisher })).collect();
+    let third_party: Vec<String> = apps
+        .iter()
+        .filter(|a| !ms(a))
+        .map(|a| {
+            format!(
+                "{} {} ({})",
+                a.name,
+                if a.version.is_empty() {
+                    "-"
+                } else {
+                    &a.version
+                },
+                if a.publisher.is_empty() {
+                    "-"
+                } else {
+                    &a.publisher
+                }
+            )
+        })
+        .collect();
     if out.is_empty() {
         let mut f = ctx.ok(tf!("已安装的 {n} 个程序中未发现老旧 / 停服版本（{k} 个非 Microsoft 程序）", "{n} installed programs checked: no outdated or end-of-life versions ({k} non-Microsoft programs)", n = apps.len(), k = third_party.len()));
         f.evidence = third_party.iter().take(60).cloned().collect();
         out.push(f);
     } else {
-        let mut inv = ctx.finding(Severity::Info, tf!("已安装软件清单（非 Microsoft，{n} 个）", "Installed software inventory (non-Microsoft, {n})", n = third_party.len()));
+        let mut inv = ctx.finding(
+            Severity::Info,
+            tf!(
+                "已安装软件清单（非 Microsoft，{n} 个）",
+                "Installed software inventory (non-Microsoft, {n})",
+                n = third_party.len()
+            ),
+        );
         inv.evidence = third_party.iter().take(50).cloned().collect();
         if third_party.len() > 50 {
-            inv.evidence.push(format!("... (+{} more)", third_party.len() - 50));
+            inv.evidence
+                .push(format!("... (+{} more)", third_party.len() - 50));
         }
         out.push(inv);
     }
@@ -174,7 +316,10 @@ fn browsers(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
     let mut out = Vec::new();
     if by_name.is_empty() {
-        out.push(ctx.ok(t!("未检测到常见的 Chromium / Firefox 系浏览器", "No common Chromium / Firefox based browser was found")));
+        out.push(ctx.ok(t!(
+            "未检测到常见的 Chromium / Firefox 系浏览器",
+            "No common Chromium / Firefox based browser was found"
+        )));
         return Ok(out);
     }
     let mut ev = Vec::new();
@@ -186,13 +331,23 @@ fn browsers(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             stale.push(format!("{name} {ver}"));
         }
     }
-    let mut ok = ctx.finding(if stale.is_empty() { Severity::Info } else { Severity::Info }, t!("已安装的浏览器", "Installed browsers"));
+    let mut ok = ctx.finding(Severity::Info, t!("已安装的浏览器", "Installed browsers"));
     ok.evidence = ev;
     out.push(ok);
     if !stale.is_empty() {
-        let mut f = ctx.finding(Severity::Low, tf!("浏览器版本较旧：{}", "Outdated browser version: {}", stale.join(", ")));
+        let mut f = ctx.finding(
+            Severity::Low,
+            tf!(
+                "浏览器版本较旧：{}",
+                "Outdated browser version: {}",
+                stale.join(", ")
+            ),
+        );
         f.detail = t!("浏览器是访问互联网时攻击面最大的程序；旧版本缺少后续的安全修复。请让浏览器自动更新，或到官网下载最新版。", "The browser is the largest attack surface when browsing; old versions lack later security fixes. Let it auto-update or download the current version.");
-        f.advice = t!("Chrome/Edge：设置 → 关于浏览器 会立即检查更新；Firefox：帮助 → 关于 Firefox。", "Chrome/Edge: Settings -> About checks for updates; Firefox: Help -> About Firefox.");
+        f.advice = t!(
+            "Chrome/Edge：设置 → 关于浏览器 会立即检查更新；Firefox：帮助 → 关于 Firefox。",
+            "Chrome/Edge: Settings -> About checks for updates; Firefox: Help -> About Firefox."
+        );
         out.push(f);
     }
     Ok(out)
@@ -213,18 +368,28 @@ struct ExtInfo {
 }
 
 fn json_str(v: &Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn json_str_list(v: &Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn resolve_msg_name(profile_dir: &Path, manifest: &Value, raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) {
+    if let Some(rest) = raw
+        .strip_prefix("__MSG_")
+        .and_then(|s| s.strip_suffix("__"))
+    {
         let default_locale = json_str(manifest, "default_locale");
         let mut candidates: Vec<String> = Vec::new();
         if !default_locale.is_empty() {
@@ -232,7 +397,10 @@ fn resolve_msg_name(profile_dir: &Path, manifest: &Value, raw: &str) -> String {
         }
         candidates.extend(["zh_CN", "en", "en_US", "zh"].iter().map(|s| s.to_string()));
         for loc in candidates {
-            let p = profile_dir.join("_locales").join(&loc).join("messages.json");
+            let p = profile_dir
+                .join("_locales")
+                .join(&loc)
+                .join("messages.json");
             if let Ok(text) = std::fs::read_to_string(&p) {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
                     // message keys are case-insensitive
@@ -295,13 +463,17 @@ fn scan_extensions(user_data: &str, browser: &'static str) -> Vec<ExtInfo> {
                 continue;
             }
             let id = ext.file_name().to_string_lossy().to_string();
-            let Some(ver_dir) = newest_version_dir(&ext_dir) else { continue };
+            let Some(ver_dir) = newest_version_dir(&ext_dir) else {
+                continue;
+            };
             let manifest_path = ver_dir.join("manifest.json");
             let text = match std::fs::read_to_string(&manifest_path) {
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            let Ok(m) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(m) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             // _locales lives inside the extension's version directory
             let name = resolve_msg_name(&ver_dir, &m, &json_str(&m, "name"));
             let version = json_str(&m, "version");
@@ -320,7 +492,13 @@ fn scan_extensions(user_data: &str, browser: &'static str) -> Vec<ExtInfo> {
             let has = |k: &str| pl.iter().any(|p| p == k);
             let all_urls = hosts.iter().chain(perms.iter()).any(|h| {
                 let h = h.to_ascii_lowercase();
-                h.contains("<all_urls>") || h.contains("*://*/*") || h.starts_with("*://") || h == "http://*/*" || h == "https://*/*" || h == "http://*" || h == "https://*"
+                h.contains("<all_urls>")
+                    || h.contains("*://*/*")
+                    || h.starts_with("*://")
+                    || h == "http://*/*"
+                    || h == "https://*/*"
+                    || h == "http://*"
+                    || h == "https://*"
             });
             let mut reasons: Vec<String> = Vec::new();
             let mut level = 0u8;
@@ -332,7 +510,17 @@ fn scan_extensions(user_data: &str, browser: &'static str) -> Vec<ExtInfo> {
                 level = 3;
                 reasons.push("nativeMessaging".into());
             }
-            let sensitive = ["cookies", "webrequest", "webrequestblocking", "history", "clipboardread", "management", "proxy", "tabcapture", "downloads"];
+            let sensitive = [
+                "cookies",
+                "webrequest",
+                "webrequestblocking",
+                "history",
+                "clipboardread",
+                "management",
+                "proxy",
+                "tabcapture",
+                "downloads",
+            ];
             let hit: Vec<&str> = sensitive.iter().filter(|k| has(k)).copied().collect();
             if has("webrequestblocking") && level < 2 {
                 level = 2;
@@ -342,7 +530,11 @@ fn scan_extensions(user_data: &str, browser: &'static str) -> Vec<ExtInfo> {
                 if level < 2 {
                     level = 2;
                 }
-                reasons.push(if has("proxy") { "proxy".into() } else { "management".into() });
+                reasons.push(if has("proxy") {
+                    "proxy".into()
+                } else {
+                    "management".into()
+                });
             }
             if all_urls && !hit.is_empty() {
                 if level < 2 {
@@ -387,15 +579,22 @@ fn user_data_roots(rel: &str) -> Vec<(String, String)> {
         roots.push(("current user".into(), cur));
     }
     for sid in reg::loaded_user_sids() {
-        let prof = reg::get_string_opt(Root::Lm, &format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"), "ProfileImagePath")
-            .map(|s| sysinfo::expand_env(&s))
-            .unwrap_or_default();
+        let prof = reg::get_string_opt(
+            Root::Lm,
+            &format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"),
+            "ProfileImagePath",
+        )
+        .map(|s| sysinfo::expand_env(&s))
+        .unwrap_or_default();
         if prof.is_empty() {
             continue;
         }
         let low = rel.to_ascii_lowercase();
         let sub = if let Some(pos) = low.find("%localappdata%") {
-            format!(r"{prof}\AppData\Local{}", &rel[pos + "%localappdata%".len()..])
+            format!(
+                r"{prof}\AppData\Local{}",
+                &rel[pos + "%localappdata%".len()..]
+            )
         } else if let Some(pos) = low.find("%appdata%") {
             format!(r"{prof}\AppData\Roaming{}", &rel[pos + "%appdata%".len()..])
         } else {
@@ -410,7 +609,10 @@ fn user_data_roots(rel: &str) -> Vec<(String, String)> {
 
 fn firefox_addons() -> Vec<String> {
     let mut lines = Vec::new();
-    for base in [r"%APPDATA%\Mozilla\Firefox\Profiles", r"%APPDATA%\Mozilla\Thunderbird\Profiles"] {
+    for base in [
+        r"%APPDATA%\Mozilla\Firefox\Profiles",
+        r"%APPDATA%\Mozilla\Thunderbird\Profiles",
+    ] {
         let dir = sysinfo::expand_env(base);
         let rd = match std::fs::read_dir(&dir) {
             Ok(r) => r,
@@ -422,7 +624,9 @@ fn firefox_addons() -> Vec<String> {
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             if let Some(addons) = v.get("addons").and_then(|a| a.as_array()) {
                 for a in addons {
                     let loc = json_str(a, "location");
@@ -430,11 +634,29 @@ fn firefox_addons() -> Vec<String> {
                         continue;
                     }
                     let active = a.get("active").and_then(|x| x.as_bool()).unwrap_or(false);
-                    let disabled = a.get("userDisabled").and_then(|x| x.as_bool()).unwrap_or(false);
-                    let name = a.get("defaultLocale").map(|l| json_str(l, "name")).unwrap_or_default();
+                    let disabled = a
+                        .get("userDisabled")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false);
+                    let name = a
+                        .get("defaultLocale")
+                        .map(|l| json_str(l, "name"))
+                        .unwrap_or_default();
                     let version = json_str(a, "version");
                     let id = json_str(a, "id");
-                    lines.push(format!("[Firefox] {name} {version} ({id}) — {}{}", if active && !disabled { "enabled" } else { "disabled" }, if loc == "app-profile" { "" } else { " [builtin]" }));
+                    lines.push(format!(
+                        "[Firefox] {name} {version} ({id}) — {}{}",
+                        if active && !disabled {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        },
+                        if loc == "app-profile" {
+                            ""
+                        } else {
+                            " [builtin]"
+                        }
+                    ));
                 }
             }
         }
@@ -455,37 +677,99 @@ fn browser_extensions(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
     let ff = firefox_addons();
     let mut out = Vec::new();
-    let mut high = 0usize;
-    let mut medium = 0usize;
-    for e in &all {
-        if e.level >= 3 {
-            high += 1;
-            let mut f = ctx.finding(Severity::High, tf!("浏览器扩展拥有高危权限：{}（{}）", "Browser extension holds high-risk permissions: {} ({})", e.name, e.browser));
-            f.detail = t!("该扩展申请了 debugger（可附加任意页面、读取或修改所有内容）或 nativeMessaging（可调用本机程序）之类的高危权限。只有在完全信任该扩展及其作者时才应保留；若同一浏览器配置还用来登录网银/使用 UKey，风险更高。", "The extension requests high-risk permissions such as debugger (attach to any page, read or modify everything) or nativeMessaging (call local programs). Keep it only if you fully trust the extension and its author; it is worse still if this profile is also used for banking or a USB-key login.");
-            f.evidence = ext_evidence(e);
-            f.advice = t!("在浏览器扩展管理页（chrome://extensions 或 edge://extensions）确认来源；不需要就移除，需要则考虑放到单独的浏览器配置里。", "Check its origin in the browser's extensions page (chrome://extensions or edge://extensions); remove it if not needed, or move it to a separate browser profile.");
-            out.push(f);
-        } else if e.level == 2 {
-            medium += 1;
-            if medium > 18 {
-                continue; // the rest stay in the inventory below
-            }
-            let mut f = ctx.finding(Severity::Medium, tf!("浏览器扩展权限较大：{}（{}）", "Browser extension has broad permissions: {} ({})", e.name, e.browser));
-            f.detail = t!("该扩展能读取所有网站的页面数据，又申请了 cookies / webRequest / 历史 / 剪贴板 / 代理 / 扩展管理 等敏感权限之一：理论上可以看到并修改你在所有网站上的登录态和请求（包括网银、邮箱）。请确认确实信任它。", "The extension can read data on every site and also requests sensitive permissions such as cookies, webRequest, history, clipboard, proxy or extension management: in theory it can see and modify your sessions and requests everywhere (banking, mail). Confirm you trust it.");
-            f.evidence = ext_evidence(e);
-            f.advice = t!("确认扩展的发布者和用途；不再使用的扩展直接移除。", "Confirm the publisher and purpose; remove extensions you no longer use.");
-            out.push(f);
+    // Aggregated findings: many extensions share the same risk pattern (AI assistants, PDF tools,
+    // connector extensions). One finding per class keeps the report readable and stops a stack of
+    // extension alerts from drowning out confirmed exposures such as an open public SMB port.
+    let high: Vec<&ExtInfo> = all.iter().filter(|e| e.level >= 3).collect();
+    let broad: Vec<&ExtInfo> = all.iter().filter(|e| e.level == 2).collect();
+    let compact = |e: &ExtInfo| {
+        let hosts = if e.hosts.is_empty() {
+            String::new()
+        } else {
+            format!(" | hosts: {}", e.hosts.join(", "))
+        };
+        let update = if e.update_url.is_empty() {
+            " | update_url: none".to_string()
+        } else {
+            format!(" | update_url: {}", e.update_url)
+        };
+        format!(
+            "[{}] {} {} ({}) — {}{}{}",
+            e.browser,
+            e.name,
+            e.version,
+            e.id,
+            if e.reasons.is_empty() {
+                "(no signals)".to_string()
+            } else {
+                e.reasons.join("; ")
+            },
+            hosts,
+            update
+        )
+    };
+    if !high.is_empty() {
+        let mut f = ctx.review(
+            Severity::High,
+            tf!("{n} 个浏览器扩展申请了高权限，需人工确认（debugger / nativeMessaging 等）", "{n} browser extensions request high-risk permissions; needs review (debugger / nativeMessaging etc.)", n = high.len()),
+        );
+        f.detail = t!(
+            "这些扩展申请了 debugger（可附加任意页面、读取或修改所有内容）或 nativeMessaging（可调用本机程序）之类的高权限。常见 AI 助手、开发工具、PDF 工具会申请这类权限；只有在完全信任该扩展及其作者且确实需要时才应保留。",
+            "These extensions request high-risk permissions such as debugger (attach to any page, read or modify everything) or nativeMessaging (call local programs). AI assistants, developer tools and PDF tools commonly ask for them; keep one only if you fully trust it and actually need it."
+        );
+        f.evidence = high.iter().take(40).map(|e| compact(e)).collect();
+        if high.len() > 40 {
+            f.evidence.push(format!(
+                "... and {} more (see the browser extension inventory)",
+                high.len() - 40
+            ));
         }
+        f.advice = t!(
+            "在浏览器扩展管理页（chrome://extensions 或 edge://extensions）逐个确认来源与用途；不需要的移除，需要的保留，涉及网银/UKey 的浏览器配置尽量只装必要扩展。",
+            "In the browser's extensions page (chrome://extensions or edge://extensions) confirm each extension's origin and purpose; remove what you do not need, keep what you do, and keep banking/USB-key profiles to a minimal set of extensions."
+        );
+        out.push(f);
     }
-    if medium > 18 {
-        out.push(ctx.finding(Severity::Info, tf!("另有 {n} 个中等权限的扩展仅在下方清单中列出", "{n} more medium-permission extensions are listed in the inventory only", n = medium - 18)));
+    if !broad.is_empty() {
+        let mut f = ctx.review(
+            Severity::Medium,
+            tf!("{n} 个浏览器扩展权限较大，需人工确认（全站访问 + 敏感权限）", "{n} browser extensions have broad permissions; needs review (all-site access + sensitive permissions)", n = broad.len()),
+        );
+        f.detail = t!(
+            "这些扩展能读取所有网站的页面数据，又申请了 cookies / webRequest / 历史 / 剪贴板 / 代理 / 扩展管理 等敏感权限之一：理论上可以看到并修改你在所有网站上的登录态和请求（包括网银、邮箱）。请确认确实信任它们。",
+            "These extensions can read data on every site and also request sensitive permissions such as cookies, webRequest, history, clipboard, proxy or extension management: in theory they can see and modify your sessions and requests everywhere (banking, mail). Confirm you trust them."
+        );
+        f.evidence = broad.iter().take(30).map(|e| compact(e)).collect();
+        if broad.len() > 30 {
+            f.evidence.push(format!(
+                "... and {} more (see the browser extension inventory)",
+                broad.len() - 30
+            ));
+        }
+        f.advice = t!(
+            "确认扩展的发布者和用途；不再使用的扩展直接移除。",
+            "Confirm the publisher and purpose; remove extensions you no longer use."
+        );
+        out.push(f);
     }
     if out.is_empty() {
-        let f = ctx.ok(tf!("{n} 个浏览器扩展，未发现高危权限组合（{ff} 个 Firefox 附加组件）", "{n} browser extensions: no high-risk permission combinations ({ff} Firefox add-ons)", n = all.len(), ff = ff.len()));
+        let f = ctx.ok(tf!(
+            "{n} 个浏览器扩展，未发现高权限组合（{ff} 个 Firefox 附加组件）",
+            "{n} browser extensions: no high-risk permission combinations ({ff} Firefox add-ons)",
+            n = all.len(),
+            ff = ff.len()
+        ));
         out.push(f);
     }
     if !all.is_empty() || !ff.is_empty() {
-        let mut inv = ctx.finding(Severity::Info, tf!("浏览器扩展清单（{n} 个）", "Browser extension inventory ({n})", n = all.len() + ff.len()));
+        let mut inv = ctx.finding(
+            Severity::Info,
+            tf!(
+                "浏览器扩展清单（{n} 个）",
+                "Browser extension inventory ({n})",
+                n = all.len() + ff.len()
+            ),
+        );
         let mut lines: Vec<String> = Vec::new();
         for e in all.iter().take(60) {
             lines.push(format!(
@@ -495,8 +779,16 @@ fn browser_extensions(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 e.name,
                 e.version,
                 e.id,
-                if e.perms.is_empty() { "(no permissions)".to_string() } else { e.perms.join(", ") },
-                if e.reasons.is_empty() { String::new() } else { format!(" | {}", e.reasons.join("; ")) }
+                if e.perms.is_empty() {
+                    "(no permissions)".to_string()
+                } else {
+                    e.perms.join(", ")
+                },
+                if e.reasons.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | {}", e.reasons.join("; "))
+                }
             ));
         }
         lines.extend(ff.iter().take(20).cloned());
@@ -504,27 +796,27 @@ fn browser_extensions(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         out.push(inv);
     }
     if chrome_roots_found == 0 && ff.is_empty() && out.iter().all(|f| f.severity == Severity::Ok) {
-        out.truncate(0);
-        out.push(ctx.ok(t!("没有发现浏览器扩展目录（Chrome / Edge / Firefox 等未安装或未使用）", "No browser extension folders found (Chrome / Edge / Firefox not installed or unused)")));
+        out.clear();
+        out.push(ctx.ok(t!(
+            "没有发现浏览器扩展目录（Chrome / Edge / Firefox 等未安装或未使用）",
+            "No browser extension folders found (Chrome / Edge / Firefox not installed or unused)"
+        )));
     }
-    let _ = (high, medium);
     Ok(out)
 }
 
-fn ext_evidence(e: &ExtInfo) -> Vec<String> {
-    vec![
-        format!("browser: {} | profile: {}", e.browser, e.profile),
-        format!("id: {} | version: {}", e.id, e.version),
-        format!("permissions: {}", if e.perms.is_empty() { "(none)".into() } else { e.perms.join(", ") }),
-        format!("host_permissions: {}", if e.hosts.is_empty() { "(none)".into() } else { e.hosts.join(", ") }),
-        format!("signals: {}", e.reasons.join("; ")),
-        format!("update_url: {}", if e.update_url.is_empty() { "(none — installed outside the store or developed locally)" } else { e.update_url.as_str() }),
-    ]
-}
-
 fn path_writable(ctx: &mut Ctx) -> Result<Vec<Finding>> {
-    let sys_path = reg::get_string_opt(Root::Lm, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "Path").unwrap_or_default();
-    let admin_sids: Vec<String> = crate::sys::netapi::local_group_members("Administrators").unwrap_or_default().into_iter().map(|m| m.sid).collect();
+    let sys_path = reg::get_string_opt(
+        Root::Lm,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        "Path",
+    )
+    .unwrap_or_default();
+    let admin_sids: Vec<String> = crate::sys::netapi::local_group_members("Administrators")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.sid)
+        .collect();
     let mut cache: HashMap<String, String> = HashMap::new();
     let win = sysinfo::windows_dir().to_ascii_lowercase();
     let mut weak: Vec<String> = Vec::new();
@@ -548,7 +840,10 @@ fn path_writable(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             ev.push(format!("{p} (does not exist)"));
             continue;
         }
-        if pl.starts_with(&win) || pl.contains(r"\program files\") || pl.contains(r"\program files (x86)\") {
+        if pl.starts_with(&win)
+            || pl.contains(r"\program files\")
+            || pl.contains(r"\program files (x86)\")
+        {
             ev.push(format!("{p} (system location)"));
             continue;
         }
@@ -556,7 +851,14 @@ fn path_writable(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             Ok(d) => {
                 let acc = security::evaluate(&d, &admin_sids, &mut cache);
                 if !acc.write.is_empty() || acc.null_dacl {
-                    weak.push(format!("{p} — writable by {:?}", if acc.null_dacl { vec!["Everyone (NULL DACL)".to_string()] } else { acc.write.clone() }));
+                    weak.push(format!(
+                        "{p} — writable by {:?}",
+                        if acc.null_dacl {
+                            vec!["Everyone (NULL DACL)".to_string()]
+                        } else {
+                            acc.write.clone()
+                        }
+                    ));
                 }
                 ev.push(format!("{p} — write by: {:?}", acc.write));
             }
@@ -564,11 +866,22 @@ fn path_writable(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         }
     }
     if weak.is_empty() {
-        let mut f = ctx.ok(tf!("系统 PATH 的 {n} 个目录均存在且普通用户不可写", "All {n} system PATH directories exist and cannot be written by ordinary users", n = count));
+        let mut f = ctx.ok(tf!(
+            "系统 PATH 的 {n} 个目录均存在且普通用户不可写",
+            "All {n} system PATH directories exist and cannot be written by ordinary users",
+            n = count
+        ));
         f.evidence = ev;
         Ok(vec![f])
     } else {
-        let mut f = ctx.finding(Severity::Medium, tf!("系统 PATH 含普通用户可写或相对路径的目录（{n} 处）", "The system PATH contains user-writable or relative directories ({n})", n = weak.len()));
+        let mut f = ctx.finding(
+            Severity::Medium,
+            tf!(
+                "系统 PATH 含普通用户可写或相对路径的目录（{n} 处）",
+                "The system PATH contains user-writable or relative directories ({n})",
+                n = weak.len()
+            ),
+        );
         f.detail = t!("Windows 按 PATH 顺序查找程序/DLL。若某个目录普通用户能写，放进去的同名程序会在系统调用该名字时被执行（劫持）。相对路径或空条目还会让“当前目录”里的文件被优先加载。", "Windows finds programs and DLLs along the PATH. If a directory is writable by ordinary users, a same-named file planted there runs when the name is invoked (hijacking). Relative or empty entries make files in the current directory load first.");
         f.evidence = ev;
         f.evidence.extend(weak.iter().map(|w| format!("RISK: {w}")));
@@ -578,27 +891,58 @@ fn path_writable(ctx: &mut Ctx) -> Result<Vec<Finding>> {
 }
 
 fn dotnet_framework(ctx: &mut Ctx) -> Result<Vec<Finding>> {
-    let rel = reg::get_u32_opt(Root::Lm, r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release");
+    let rel = reg::get_u32_opt(
+        Root::Lm,
+        r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full",
+        "Release",
+    );
     let f = match rel {
         Some(r) if r >= 533320 => {
-            let mut f = ctx.ok(tf!(".NET Framework 4.8.1 已安装（Release {r}）", ".NET Framework 4.8.1 is installed (Release {r})", r = r));
+            let mut f = ctx.ok(tf!(
+                ".NET Framework 4.8.1 已安装（Release {r}）",
+                ".NET Framework 4.8.1 is installed (Release {r})",
+                r = r
+            ));
             f.evidence = vec![format!("NDP\\v4\\Full\\Release = {r}")];
             f
         }
         Some(r) if r >= 528040 => {
-            let mut f = ctx.ok(tf!(".NET Framework 4.8 已安装（Release {r}）", ".NET Framework 4.8 is installed (Release {r})", r = r));
+            let mut f = ctx.ok(tf!(
+                ".NET Framework 4.8 已安装（Release {r}）",
+                ".NET Framework 4.8 is installed (Release {r})",
+                r = r
+            ));
             f.evidence = vec![format!("NDP\\v4\\Full\\Release = {r}")];
             f
         }
         Some(r) => {
-            let mut f = ctx.finding(Severity::Low, tf!(".NET Framework 4.x 版本较旧（Release {r}）", ".NET Framework 4.x is outdated (Release {r})", r = r));
+            let mut f = ctx.finding(
+                Severity::Low,
+                tf!(
+                    ".NET Framework 4.x 版本较旧（Release {r}）",
+                    ".NET Framework 4.x is outdated (Release {r})",
+                    r = r
+                ),
+            );
             f.detail = t!("4.7.2 及更早的 .NET Framework 4.x 已停止安全更新。安装 4.8.1 会替代旧版本并保持兼容。", ".NET Framework 4.x up to 4.7.2 no longer receive security fixes. Installing 4.8.1 replaces the old version and stays compatible.");
-            f.advice = t!("从 Microsoft 官网下载 .NET Framework 4.8.1 离线安装包安装。", "Install the .NET Framework 4.8.1 offline installer from Microsoft's site.");
+            f.advice = t!(
+                "从 Microsoft 官网下载 .NET Framework 4.8.1 离线安装包安装。",
+                "Install the .NET Framework 4.8.1 offline installer from Microsoft's site."
+            );
             f
         }
         None => {
-            let mut f = ctx.finding(Severity::Info, t!("未检测到 .NET Framework 4.x", ".NET Framework 4.x was not detected"));
-            f.evidence = vec!["HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\\Release missing".into()];
+            let mut f = ctx.finding(
+                Severity::Info,
+                t!(
+                    "未检测到 .NET Framework 4.x",
+                    ".NET Framework 4.x was not detected"
+                ),
+            );
+            f.evidence = vec![
+                "HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full\\Release missing"
+                    .into(),
+            ];
             f
         }
     };
@@ -641,7 +985,10 @@ fn fmt_app(a: &App) -> String {
 fn is_office_app(a: &App) -> bool {
     let n = a.name.to_ascii_lowercase();
     let p = a.publisher.to_ascii_lowercase();
-    n.contains("microsoft office") || n.contains("microsoft 365") || n.starts_with("office ") || (p.starts_with("microsoft") && n.contains("office"))
+    n.contains("microsoft office")
+        || n.contains("microsoft 365")
+        || n.starts_with("office ")
+        || (p.starts_with("microsoft") && n.contains("office"))
 }
 
 fn is_adobe_app(a: &App) -> bool {
@@ -665,16 +1012,25 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let mut any = false;
 
     // ---------------------------------------------------------------- Microsoft Office
-    let office_products: Vec<String> = apps.iter().filter(|a| is_office_app(a)).map(fmt_app).collect();
+    let office_products: Vec<String> = apps
+        .iter()
+        .filter(|a| is_office_app(a))
+        .map(fmt_app)
+        .collect();
     let mut c2r: Vec<String> = Vec::new();
     let mut office_installed = !office_products.is_empty();
-    for base in [r"SOFTWARE\Microsoft\Office\ClickToRun\Configuration", r"SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration"] {
+    for base in [
+        r"SOFTWARE\Microsoft\Office\ClickToRun\Configuration",
+        r"SOFTWARE\WOW6432Node\Microsoft\Office\ClickToRun\Configuration",
+    ] {
         let ids = reg::get_string_opt(Root::Lm, base, "ProductReleaseIds").unwrap_or_default();
         let ver = reg::get_string_opt(Root::Lm, base, "VersionToReport").unwrap_or_default();
         let platform = reg::get_string_opt(Root::Lm, base, "Platform").unwrap_or_default();
         if !ids.trim().is_empty() || !ver.trim().is_empty() {
             office_installed = true;
-            c2r.push(format!("ClickToRun: ProductReleaseIds={ids} | VersionToReport={ver} | Platform={platform}"));
+            c2r.push(format!(
+                "ClickToRun: ProductReleaseIds={ids} | VersionToReport={ver} | Platform={platform}"
+            ));
         }
     }
     if office_installed {
@@ -694,7 +1050,10 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             let desc = r.s("Description").unwrap_or_default();
             let st = r.u("LicenseStatus").unwrap_or(999) as u32;
             let grace = r.u("GracePeriodRemaining").unwrap_or(0);
-            let line = format!("{name} | {desc} | LicenseStatus={st} ({}) | GracePeriodRemaining={grace} min", license_status_name(st));
+            let line = format!(
+                "{name} | {desc} | LicenseStatus={st} ({}) | GracePeriodRemaining={grace} min",
+                license_status_name(st)
+            );
             if st == 1 {
                 licensed += 1;
             } else {
@@ -739,7 +1098,10 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         } else {
             let mut f = ctx.finding(
                 Severity::Info,
-                t!("已安装 Microsoft Office，但未读取到本地许可记录", "Microsoft Office is installed but no local license record was found"),
+                t!(
+                    "已安装 Microsoft Office，但未读取到本地许可记录",
+                    "Microsoft Office is installed but no local license record was found"
+                ),
             );
             f.detail = t!(
                 "Office 可能通过 Microsoft 365 订阅账户登录激活（这类许可不会出现在本地 SPP 记录里），也可能尚未激活。",
@@ -755,7 +1117,11 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
 
     // ---------------------------------------------------------------- Adobe
-    let adobe: Vec<String> = apps.iter().filter(|a| is_adobe_app(a)).map(fmt_app).collect();
+    let adobe: Vec<String> = apps
+        .iter()
+        .filter(|a| is_adobe_app(a))
+        .map(fmt_app)
+        .collect();
     if !adobe.is_empty() {
         any = true;
         let services: Vec<String> = crate::sys::scm::query_all()
@@ -765,11 +1131,23 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 let hay = format!("{} {}", s.name, s.display).to_ascii_lowercase();
                 hay.contains("adobe") && (hay.contains("genuine") || hay.contains("licens"))
             })
-            .map(|s| format!("service {} ({}): start={} running={}", s.name, s.display, crate::sys::scm::start_name(s.start), s.running()))
+            .map(|s| {
+                format!(
+                    "service {} ({}): start={} running={}",
+                    s.name,
+                    s.display,
+                    crate::sys::scm::start_name(s.start),
+                    s.running()
+                )
+            })
             .collect();
         let mut f = ctx.finding(
             Severity::Info,
-            tf!("检测到 Adobe 产品 {n} 个：请核对订阅/授权状态", "{n} Adobe product(s) detected: verify subscription/licensing", n = adobe.len()),
+            tf!(
+                "检测到 Adobe 产品 {n} 个：请核对订阅/授权状态",
+                "{n} Adobe product(s) detected: verify subscription/licensing",
+                n = adobe.len()
+            ),
         );
         f.detail = t!(
             "本机安装了 Adobe 产品。Adobe 的授权状态由桌面应用与账户管理，NetSafe 只列出安装项与正版验证组件，不读取你的账户信息。请通过 Adobe Creative Cloud 或管理员确认授权有效；破解版常携带木马且无法获得安全更新。",
@@ -790,7 +1168,11 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
 
     // ---------------------------------------------------------------- Autodesk
-    let autodesk: Vec<String> = apps.iter().filter(|a| is_autodesk_app(a)).map(fmt_app).collect();
+    let autodesk: Vec<String> = apps
+        .iter()
+        .filter(|a| is_autodesk_app(a))
+        .map(fmt_app)
+        .collect();
     if !autodesk.is_empty() {
         any = true;
         let services: Vec<String> = crate::sys::scm::query_all()
@@ -800,11 +1182,23 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 let hay = format!("{} {}", s.name, s.display).to_ascii_lowercase();
                 hay.contains("autodesk") && hay.contains("licens")
             })
-            .map(|s| format!("service {} ({}): start={} running={}", s.name, s.display, crate::sys::scm::start_name(s.start), s.running()))
+            .map(|s| {
+                format!(
+                    "service {} ({}): start={} running={}",
+                    s.name,
+                    s.display,
+                    crate::sys::scm::start_name(s.start),
+                    s.running()
+                )
+            })
             .collect();
         let mut f = ctx.finding(
             Severity::Info,
-            tf!("检测到 Autodesk 产品 {n} 个：请核对授权状态", "{n} Autodesk product(s) detected: verify licensing", n = autodesk.len()),
+            tf!(
+                "检测到 Autodesk 产品 {n} 个：请核对授权状态",
+                "{n} Autodesk product(s) detected: verify licensing",
+                n = autodesk.len()
+            ),
         );
         f.detail = t!(
             "本机安装了 Autodesk 产品，其许可由 Autodesk Desktop Licensing Service 与 Autodesk Account 管理。NetSafe 只列出安装项与许可服务状态；请确认订阅/维护计划有效，以持续获得安全更新。",
@@ -825,7 +1219,10 @@ fn license_compliance(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
 
     if !any {
-        return Ok(vec![ctx.ok(t!("未检测到 Microsoft Office / Adobe / Autodesk 产品", "No Microsoft Office / Adobe / Autodesk product was detected"))]);
+        return Ok(vec![ctx.ok(t!(
+            "未检测到 Microsoft Office / Adobe / Autodesk 产品",
+            "No Microsoft Office / Adobe / Autodesk product was detected"
+        ))]);
     }
     Ok(out)
 }
@@ -845,14 +1242,28 @@ mod tests {
 
     #[test]
     fn vendor_matching() {
-        let mk = |name: &str, publisher: &str| App { name: name.into(), version: "1".into(), publisher: publisher.into(), location: String::new() };
-        assert!(is_office_app(&mk("Microsoft Office Professional Plus 2021", "Microsoft Corporation")));
-        assert!(is_office_app(&mk("Microsoft 365 Apps for enterprise - en-us", "Microsoft Corporation")));
+        let mk = |name: &str, publisher: &str| App {
+            name: name.into(),
+            version: "1".into(),
+            publisher: publisher.into(),
+            location: String::new(),
+        };
+        assert!(is_office_app(&mk(
+            "Microsoft Office Professional Plus 2021",
+            "Microsoft Corporation"
+        )));
+        assert!(is_office_app(&mk(
+            "Microsoft 365 Apps for enterprise - en-us",
+            "Microsoft Corporation"
+        )));
         assert!(!is_office_app(&mk("WPS Office", "Kingsoft")));
         assert!(is_adobe_app(&mk("Adobe Acrobat DC", "Adobe Inc.")));
         assert!(!is_adobe_app(&mk("Reader", "Somebody")));
         assert!(is_autodesk_app(&mk("AutoCAD 2024 - English", "Autodesk")));
-        assert!(is_autodesk_app(&mk("Autodesk 3ds Max 2024", "Autodesk, Inc.")));
+        assert!(is_autodesk_app(&mk(
+            "Autodesk 3ds Max 2024",
+            "Autodesk, Inc."
+        )));
         assert!(!is_autodesk_app(&mk("Blender", "Blender Foundation")));
     }
 }

@@ -9,19 +9,21 @@ use anyhow::Result;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Security::Cryptography::Catalog::{
-    CryptCATAdminAcquireContext, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
-    CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext, CryptCATAdminReleaseContext,
+    CryptCATAdminAcquireContext, CryptCATAdminAcquireContext2,
+    CryptCATAdminCalcHashFromFileHandle2, CryptCATAdminEnumCatalogFromHash,
+    CryptCATAdminReleaseCatalogContext, CryptCATAdminReleaseContext,
     CryptCATCatalogInfoFromContext, CATALOG_INFO,
 };
 use windows::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
 use windows::Win32::Security::WinTrust::{
-    WinVerifyTrust, WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData,
-    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE, WTD_STATEACTION_CLOSE,
-    WTD_STATEACTION_VERIFY, WTD_UI_NONE, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO,
+    WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData,
+    WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO,
+    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE,
+    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
+    CreateFileW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 
 use super::wmi::{RowExt, Wmi};
@@ -105,7 +107,13 @@ fn trust_file(path: &str, with_signer: bool) -> (i32, Sig, String) {
     // cache only: never touch the network
     data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    let hr = unsafe { WinVerifyTrust(HWND::default(), &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void) };
+    let hr = unsafe {
+        WinVerifyTrust(
+            HWND::default(),
+            &mut action,
+            &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void,
+        )
+    };
     let sig = match hr {
         0 => Sig::Valid,
         TRUST_E_NOSIGNATURE => Sig::None,
@@ -135,7 +143,11 @@ fn trust_file(path: &str, with_signer: bool) -> (i32, Sig, String) {
     // release the state data
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     unsafe {
-        let _ = WinVerifyTrust(HWND::default(), &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void);
+        let _ = WinVerifyTrust(
+            HWND::default(),
+            &mut action,
+            &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void,
+        );
     }
     (hr, sig, signer)
 }
@@ -145,7 +157,15 @@ fn cert_name(cert: &*const windows::Win32::Security::Cryptography::CERT_CONTEXT)
         return None;
     }
     let mut name = [0u16; 256];
-    let n = unsafe { CertGetNameStringW(*cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut name)) };
+    let n = unsafe {
+        CertGetNameStringW(
+            *cert,
+            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            0,
+            None,
+            Some(&mut name),
+        )
+    };
     if n > 1 {
         Some(String::from_utf16_lossy(&name[..n as usize - 1]))
     } else {
@@ -158,28 +178,64 @@ fn cert_name(cert: &*const windows::Win32::Security::Cryptography::CERT_CONTEXT)
 fn catalog_for_file(path: &str) -> Option<String> {
     let w = wide(path);
     unsafe {
-        let file = CreateFileW(PCWSTR(w.as_ptr()), 0x8000_0000 /* GENERIC_READ */, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None).ok()?;
+        let file = CreateFileW(
+            PCWSTR(w.as_ptr()),
+            0x8000_0000, /* GENERIC_READ */
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        .ok()?;
         let mut found = None;
         for alg in [Some("SHA256"), Some("SHA1"), None] {
             let mut admin: isize = 0;
             let acquired = match alg {
                 Some(a) => {
                     let aw = wide(a);
-                    CryptCATAdminAcquireContext2(&mut admin, None, PCWSTR(aw.as_ptr()), None, Some(0)).is_ok() && admin != 0
+                    CryptCATAdminAcquireContext2(
+                        &mut admin,
+                        None,
+                        PCWSTR(aw.as_ptr()),
+                        None,
+                        Some(0),
+                    )
+                    .is_ok()
+                        && admin != 0
                 }
-                None => CryptCATAdminAcquireContext(&mut admin, None, Some(0)).is_ok() && admin != 0,
+                None => {
+                    CryptCATAdminAcquireContext(&mut admin, None, Some(0)).is_ok() && admin != 0
+                }
             };
             if !acquired {
                 continue;
             }
             let mut hash = [0u8; 64];
             let mut cb = hash.len() as u32;
-            if CryptCATAdminCalcHashFromFileHandle2(admin, file, &mut cb, Some(hash.as_mut_ptr()), Some(0)).is_ok() && cb as usize <= hash.len() {
-                let hinfo = CryptCATAdminEnumCatalogFromHash(admin, &hash[..cb as usize], Some(0), None);
+            if CryptCATAdminCalcHashFromFileHandle2(
+                admin,
+                file,
+                &mut cb,
+                Some(hash.as_mut_ptr()),
+                Some(0),
+            )
+            .is_ok()
+                && cb as usize <= hash.len()
+            {
+                let hinfo =
+                    CryptCATAdminEnumCatalogFromHash(admin, &hash[..cb as usize], Some(0), None);
                 if hinfo != 0 {
-                    let mut info = CATALOG_INFO { cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32, wszCatalogFile: [0u16; 260] };
+                    let mut info = CATALOG_INFO {
+                        cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32,
+                        wszCatalogFile: [0u16; 260],
+                    };
                     if CryptCATCatalogInfoFromContext(hinfo, &mut info, 0).is_ok() {
-                        let len = info.wszCatalogFile.iter().position(|c| *c == 0).unwrap_or(0);
+                        let len = info
+                            .wszCatalogFile
+                            .iter()
+                            .position(|c| *c == 0)
+                            .unwrap_or(0);
                         found = Some(String::from_utf16_lossy(&info.wszCatalogFile[..len]));
                     }
                     let _ = CryptCATAdminReleaseCatalogContext(admin, hinfo, 0);
@@ -198,7 +254,13 @@ fn catalog_for_file(path: &str) -> Option<String> {
 /// Verifies a file's signature without network access: embedded first, then system catalogs.
 /// `with_signer = false` skips reading the publisher.
 pub fn verify(path: &str, with_signer: bool) -> Signature {
-    let mut out = Signature { sig: Sig::Unchecked, code: 0, signer: String::new(), company: String::new(), file_version: String::new() };
+    let mut out = Signature {
+        sig: Sig::Unchecked,
+        code: 0,
+        signer: String::new(),
+        company: String::new(),
+        file_version: String::new(),
+    };
     if !std::path::Path::new(path).is_file() {
         out.sig = Sig::Missing;
         return out;
@@ -210,7 +272,13 @@ pub fn verify(path: &str, with_signer: bool) -> Signature {
     if out.sig == Sig::None {
         if let Some(cat) = catalog_for_file(path) {
             let (chr, csig, csigner) = trust_file(&cat, with_signer);
-            tracing::debug!(file = path, catalog = cat.as_str(), catalog_hr = format!("0x{:08X}", chr as u32), catalog_sig = format!("{csig:?}"), "catalog signature");
+            tracing::debug!(
+                file = path,
+                catalog = cat.as_str(),
+                catalog_hr = format!("0x{:08X}", chr as u32),
+                catalog_sig = format!("{csig:?}"),
+                "catalog signature"
+            );
             out.code = chr;
             match csig {
                 Sig::Valid | Sig::ValidChainProblem => {
@@ -246,7 +314,14 @@ pub fn version_info(path: &str) -> (String, String) {
             return (String::new(), String::new());
         }
         let mut buf = vec![0u8; size as usize];
-        if GetFileVersionInfoW(PCWSTR(w.as_ptr()), None, size, buf.as_mut_ptr() as *mut core::ffi::c_void).is_err() {
+        if GetFileVersionInfoW(
+            PCWSTR(w.as_ptr()),
+            None,
+            size,
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+        )
+        .is_err()
+        {
             return (String::new(), String::new());
         }
         // the translation table says which language block to read
@@ -254,13 +329,30 @@ pub fn version_info(path: &str) -> (String, String) {
         let mut len = 0u32;
         let mut sub: Vec<u16> = wide(r"\VarFileInfo\Translation");
         let mut key = String::new();
-        if VerQueryValueW(buf.as_ptr() as *const _, PCWSTR(sub.as_ptr()), &mut p, &mut len).as_bool() && !p.is_null() && len >= 4 {
+        if VerQueryValueW(
+            buf.as_ptr() as *const _,
+            PCWSTR(sub.as_ptr()),
+            &mut p,
+            &mut len,
+        )
+        .as_bool()
+            && !p.is_null()
+            && len >= 4
+        {
             let pair = std::slice::from_raw_parts(p as *const u16, 2);
             key = format!("{:04X}{:04X}", pair[0], pair[1]);
         }
         let mut read = |what: &str| -> String {
             sub = wide(&format!("\\StringFileInfo\\{key}\\{what}"));
-            if !VerQueryValueW(buf.as_ptr() as *const _, PCWSTR(sub.as_ptr()), &mut p, &mut len).as_bool() || p.is_null() {
+            if !VerQueryValueW(
+                buf.as_ptr() as *const _,
+                PCWSTR(sub.as_ptr()),
+                &mut p,
+                &mut len,
+            )
+            .as_bool()
+                || p.is_null()
+            {
                 return String::new();
             }
             let s = std::slice::from_raw_parts(p as *const u16, len as usize);
@@ -289,7 +381,10 @@ pub fn verify_cached(path: &str, with_signer: bool) -> Signature {
     if let Ok(c) = get().lock() {
         if let Some(s) = c.get(&key) {
             // a cached entry without signer is enough when the signer was not requested or is not applicable
-            if !with_signer || !s.signer.is_empty() || matches!(s.sig, Sig::Missing | Sig::None | Sig::Unchecked) {
+            if !with_signer
+                || !s.signer.is_empty()
+                || matches!(s.sig, Sig::Missing | Sig::None | Sig::Unchecked)
+            {
                 return s.clone();
             }
         }
@@ -311,11 +406,20 @@ mod tests {
         // catalog-signed system file
         let notepad = verify(&format!(r"{sys}\notepad.exe"), true);
         assert!(notepad.signed(), "{notepad:?}");
-        assert!(notepad.signer.to_ascii_lowercase().contains("microsoft"), "{notepad:?}");
+        assert!(
+            notepad.signer.to_ascii_lowercase().contains("microsoft"),
+            "{notepad:?}"
+        );
         // embedded signature (Windows PowerShell 5.1 host is Authenticode-signed)
-        let ps = verify(&format!(r"{sys}\WindowsPowerShell\v1.0\powershell.exe"), true);
+        let ps = verify(
+            &format!(r"{sys}\WindowsPowerShell\v1.0\powershell.exe"),
+            true,
+        );
         assert!(ps.signed(), "{ps:?}");
-        assert!(ps.signer.to_ascii_lowercase().contains("microsoft"), "{ps:?}");
+        assert!(
+            ps.signer.to_ascii_lowercase().contains("microsoft"),
+            "{ps:?}"
+        );
         assert_eq!(verify(r"C:\no\such\file.exe", false).sig, Sig::Missing);
         // this test's own executable is not signed
         let me = std::env::current_exe().unwrap();
@@ -327,7 +431,12 @@ mod tests {
         crate::sys::com::init_thread();
         let w = Wmi::cimv2().expect("wmi");
         let ps = list(&w).expect("processes");
-        assert!(ps.iter().any(|p| p.name.eq_ignore_ascii_case("explorer.exe") || p.name.eq_ignore_ascii_case("csrss.exe")));
-        assert!(ps.iter().any(|p| p.path.to_ascii_lowercase().contains("\\windows\\")));
+        assert!(ps
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case("explorer.exe")
+                || p.name.eq_ignore_ascii_case("csrss.exe")));
+        assert!(ps
+            .iter()
+            .any(|p| p.path.to_ascii_lowercase().contains("\\windows\\")));
     }
 }

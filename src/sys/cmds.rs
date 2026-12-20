@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use windows::core::PCWSTR;
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
+};
 use windows::Win32::Globalization::{MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Pipes::CreatePipe;
@@ -67,7 +70,9 @@ impl Tool {
 /// Defender's platform directory carries a version number; the newest one has the current tool.
 fn mp_cmd_run_path() -> PathBuf {
     let mut best: Option<PathBuf> = None;
-    let platform = PathBuf::from(sysinfo::expand_env(r"%ProgramData%\Microsoft\Windows Defender\Platform"));
+    let platform = PathBuf::from(sysinfo::expand_env(
+        r"%ProgramData%\Microsoft\Windows Defender\Platform",
+    ));
     if let Ok(rd) = std::fs::read_dir(&platform) {
         for e in rd.flatten() {
             let p = e.path().join("MpCmdRun.exe");
@@ -84,12 +89,21 @@ fn mp_cmd_run_path() -> PathBuf {
             }
         }
     }
-    best.unwrap_or_else(|| PathBuf::from(sysinfo::expand_env(r"%ProgramFiles%\Windows Defender\MpCmdRun.exe")))
+    best.unwrap_or_else(|| {
+        PathBuf::from(sysinfo::expand_env(
+            r"%ProgramFiles%\Windows Defender\MpCmdRun.exe",
+        ))
+    })
 }
 
 fn version_key(p: &Path) -> Vec<u64> {
     p.file_name()
-        .map(|n| n.to_string_lossy().split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect())
+        .map(|n| {
+            n.to_string_lossy()
+                .split('.')
+                .map(|x| x.parse::<u64>().unwrap_or(0))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -182,9 +196,16 @@ pub fn run(tool: Tool, args: &[&str]) -> Result<Output> {
 
 pub fn run_timeout(tool: Tool, args: &[&str], timeout: Duration) -> Result<Output> {
     // A NUL inside an argument would end the argument early for the child; refuse it instead.
-    anyhow::ensure!(!args.iter().any(|a| a.contains('\0')), "invalid argument (NUL byte) for {:?}", tool);
+    anyhow::ensure!(
+        !args.iter().any(|a| a.contains('\0')),
+        "invalid argument (NUL byte) for {:?}",
+        tool
+    );
     if !tool.path().is_file() {
-        return Err(anyhow::anyhow!("{} is not installed", tool.path().display()));
+        return Err(anyhow::anyhow!(
+            "{} is not installed",
+            tool.path().display()
+        ));
     }
     let t0 = Instant::now();
     let exe = tool.path().to_string_lossy().to_string();
@@ -266,7 +287,12 @@ pub fn run_timeout(tool: Tool, args: &[&str], timeout: Duration) -> Result<Outpu
     close(pi.hProcess);
     let outb = reader.join().unwrap_or_default();
     let errb = err_reader.join().unwrap_or_default();
-    let out = Output { code: exit as i32, out: decode(&outb), err: decode(&errb), timed_out };
+    let out = Output {
+        code: exit as i32,
+        out: decode(&outb),
+        err: decode(&errb),
+        timed_out,
+    };
     tracing::debug!(
         tool = format!("{tool:?}"),
         args = args.join(" "),
@@ -285,10 +311,14 @@ pub fn run_timeout(tool: Tool, args: &[&str], timeout: Duration) -> Result<Outpu
 fn system_oem_cp() -> u32 {
     static CP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *CP.get_or_init(|| {
-        super::reg::get_string_opt(super::reg::Root::Lm, r"SYSTEM\CurrentControlSet\Control\Nls\CodePage", "OEMCP")
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .filter(|c| *c != 65001)
-            .unwrap_or(936)
+        super::reg::get_string_opt(
+            super::reg::Root::Lm,
+            r"SYSTEM\CurrentControlSet\Control\Nls\CodePage",
+            "OEMCP",
+        )
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|c| *c != 65001)
+        .unwrap_or(936)
     })
 }
 
@@ -298,10 +328,18 @@ pub fn decode(b: &[u8]) -> String {
     if b.is_empty() {
         return String::new();
     }
-    let utf16 = (b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE) || (b.len() >= 8 && b[1] == 0 && b[3] == 0 && b[5] == 0);
+    let utf16 = (b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE)
+        || (b.len() >= 8 && b[1] == 0 && b[3] == 0 && b[5] == 0);
     if utf16 {
-        let body = if b[0] == 0xFF && b[1] == 0xFE { &b[2..] } else { b };
-        let units: Vec<u16> = body.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let body = if b[0] == 0xFF && b[1] == 0xFE {
+            &b[2..]
+        } else {
+            b
+        };
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         return String::from_utf16_lossy(&units);
     }
     if let Ok(s) = std::str::from_utf8(b) {
@@ -325,7 +363,9 @@ pub fn decode(b: &[u8]) -> String {
 
 /// Path of the running executable.
 pub fn self_exe() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -359,10 +399,21 @@ mod tests {
 
     #[test]
     fn only_listed_tools_resolve() {
-        for t in [Tool::Dism, Tool::Netsh, Tool::Secedit, Tool::Icacls, Tool::Wevtutil, Tool::Auditpol, Tool::Schtasks] {
+        for t in [
+            Tool::Dism,
+            Tool::Netsh,
+            Tool::Secedit,
+            Tool::Icacls,
+            Tool::Wevtutil,
+            Tool::Auditpol,
+            Tool::Schtasks,
+        ] {
             let p = t.path();
             assert!(p.is_file(), "{}", p.display());
-            assert_eq!(p.parent().unwrap().to_string_lossy().to_ascii_lowercase(), sysinfo::system32_dir().to_ascii_lowercase());
+            assert_eq!(
+                p.parent().unwrap().to_string_lossy().to_ascii_lowercase(),
+                sysinfo::system32_dir().to_ascii_lowercase()
+            );
         }
     }
 

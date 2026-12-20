@@ -16,8 +16,9 @@ pub const MODE_BOTH: u32 = 3;
 /// Success and failure: system, logon, share and removable storage, scheduled tasks, process
 /// creation, policy change, account management, credential validation, directory service access.
 pub const SUCCESS_AND_FAILURE: &[u8] = &[
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x43, 0x46, 0x47, 0x49, 0x24, 0x44, 0x45, 0x27,
-    0x2B, 0x2F, 0x30, 0x31, 0x33, 0x35, 0x36, 0x37, 0x3A, 0x3F, 0x40, 0x41, 0x42,
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x43, 0x46, 0x47,
+    0x49, 0x24, 0x44, 0x45, 0x27, 0x2B, 0x2F, 0x30, 0x31, 0x33, 0x35, 0x36, 0x37, 0x3A, 0x3F, 0x40,
+    0x41, 0x42,
 ];
 /// Success only: sensitive privilege use (4672), firewall rule changes, plug and play.
 pub const SUCCESS_ONLY: &[u8] = &[0x28, 0x32, 0x48];
@@ -83,7 +84,12 @@ mod tests {
         assert_eq!(SUCCESS_AND_FAILURE.len(), 34);
         assert_eq!(SUCCESS_ONLY.len(), 3);
         // every byte of the GUID space 0x10..0x4A is covered exactly once
-        let mut all: Vec<u8> = SUCCESS_AND_FAILURE.iter().chain(SUCCESS_ONLY).chain(FAILURE_ONLY).copied().collect();
+        let mut all: Vec<u8> = SUCCESS_AND_FAILURE
+            .iter()
+            .chain(SUCCESS_ONLY)
+            .chain(FAILURE_ONLY)
+            .copied()
+            .collect();
         all.sort();
         assert!(all.windows(2).all(|w| w[0] != w[1]));
     }

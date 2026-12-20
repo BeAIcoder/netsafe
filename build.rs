@@ -10,7 +10,7 @@ fn main() {
     }
     embed_manifest(
         new_manifest("NetSafe.NetSafe")
-            .version(0, 5, 0, 0)
+            .version(0, 6, 0, 0)
             .supported_os(SupportedOS::Windows10..)
             .requested_execution_level(ExecutionLevel::RequireAdministrator),
     )

@@ -85,7 +85,18 @@ struct MsgVisitor {
 impl MsgVisitor {
     fn looks_secret(name: &str) -> bool {
         let n = name.to_ascii_lowercase();
-        ["pass", "pwd", "secret", "token", "key", "credential", "cookie", "auth"].iter().any(|k| n.contains(k))
+        [
+            "pass",
+            "pwd",
+            "secret",
+            "token",
+            "key",
+            "credential",
+            "cookie",
+            "auth",
+        ]
+        .iter()
+        .any(|k| n.contains(k))
     }
 
     fn finish(self) -> String {
@@ -138,7 +149,11 @@ impl<S: Subscriber> Layer<S> for NetSafeLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
         let meta = event.metadata();
         let level = *meta.level();
-        let mut v = MsgVisitor { message: String::new(), fields: vec![], log_target: None };
+        let mut v = MsgVisitor {
+            message: String::new(),
+            fields: vec![],
+            log_target: None,
+        };
         event.record(&mut v);
         let log_target = std::mem::take(&mut v.log_target);
         let msg = v.finish();
@@ -169,14 +184,26 @@ impl<S: Subscriber> Layer<S> for NetSafeLayer {
                     let _ = f.flush();
                 }
             }
-            self.0.debug_buffer.push(LogLine { ts: ts.clone(), level, target: target.to_string(), msg: msg.clone() });
+            self.0.debug_buffer.push(LogLine {
+                ts: ts.clone(),
+                level,
+                target: target.to_string(),
+                msg: msg.clone(),
+            });
         }
         if (is_action && level <= Level::INFO) || level <= Level::WARN {
-            self.0.action_buffer.push(LogLine { ts: ts.clone(), level, target: target.to_string(), msg: msg.clone() });
+            self.0.action_buffer.push(LogLine {
+                ts: ts.clone(),
+                level,
+                target: target.to_string(),
+                msg: msg.clone(),
+            });
         }
 
         let show_on_console = self.0.console
-            && ((is_action && level <= Level::INFO) || level <= Level::WARN || (self.0.verbose_console && level <= Level::DEBUG));
+            && ((is_action && level <= Level::INFO)
+                || level <= Level::WARN
+                || (self.0.verbose_console && level <= Level::DEBUG));
         if show_on_console {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.replace('\n', "\r\n").as_bytes());
@@ -186,7 +213,11 @@ impl<S: Subscriber> Layer<S> for NetSafeLayer {
 }
 
 fn open_log(dir: &Path, name: &str) -> Option<File> {
-    let f = OpenOptions::new().create(true).append(true).open(dir.join(name)).ok()?;
+    let f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(name))
+        .ok()?;
     // start each run on a new line of an existing file
     if f.metadata().map(|m| m.len() > 0).unwrap_or(false) {
         let mut f = f;
@@ -232,14 +263,20 @@ pub fn init(run_dir: Option<&Path>, console: bool, verbose_console: bool) -> Log
             debug_buffer: LogBuffer::default(),
         });
         let _ = GLOBAL.set(s.clone());
-        let _ = tracing_subscriber::registry().with(NetSafeLayer(s.clone())).try_init();
+        let _ = tracing_subscriber::registry()
+            .with(NetSafeLayer(s.clone()))
+            .try_init();
         s
     };
     if let Some(dir) = run_dir {
         sinks.swap_files(dir);
     }
     let _ = console;
-    Logger { action_buffer: sinks.action_buffer.clone(), debug_buffer: sinks.debug_buffer.clone(), _keep: sinks }
+    Logger {
+        action_buffer: sinks.action_buffer.clone(),
+        debug_buffer: sinks.debug_buffer.clone(),
+        _keep: sinks,
+    }
 }
 
 #[cfg(test)]
@@ -259,7 +296,12 @@ mod tests {
     fn buffers_keep_last_lines() {
         let b = LogBuffer::default();
         for i in 0..7000 {
-            b.push(LogLine { ts: String::new(), level: Level::INFO, target: String::new(), msg: i.to_string() });
+            b.push(LogLine {
+                ts: String::new(),
+                level: Level::INFO,
+                target: String::new(),
+                msg: i.to_string(),
+            });
         }
         let s = b.snapshot();
         assert!(s.len() <= 6000 && s.len() >= 5000);

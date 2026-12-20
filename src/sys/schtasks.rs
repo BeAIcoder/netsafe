@@ -34,7 +34,10 @@ pub struct TaskInfo {
 
 fn decode_file(b: &[u8]) -> String {
     if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
-        let units: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = b[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         return String::from_utf16_lossy(&units);
     }
     match std::str::from_utf8(b) {
@@ -58,7 +61,9 @@ fn blocks<'a>(xml: &'a str, local: &str) -> Vec<&'a str> {
                 None => break,
             }
         }
-        let Some(gt_rel) = xml[lt..].find('>') else { break };
+        let Some(gt_rel) = xml[lt..].find('>') else {
+            break;
+        };
         let gt = lt + gt_rel;
         let tag = &xml[lt + 1..gt];
         if !tag.starts_with(['/', '!', '?']) {
@@ -80,7 +85,10 @@ fn blocks<'a>(xml: &'a str, local: &str) -> Vec<&'a str> {
 }
 
 fn parse_task(xml: &str, path: String) -> TaskInfo {
-    let mut t = TaskInfo { path, ..Default::default() };
+    let mut t = TaskInfo {
+        path,
+        ..Default::default()
+    };
     // registration info (new format) or plain <Author>/<Date> (1.1/1.2)
     t.author = element_text(xml, "Author").unwrap_or_default();
     t.date = element_text(xml, "Date").unwrap_or_default();
@@ -104,7 +112,9 @@ fn parse_task(xml: &str, path: String) -> TaskInfo {
     }
     // settings
     let settings = blocks(xml, "Settings").into_iter().next().unwrap_or("");
-    t.hidden = element_text(settings, "Hidden").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    t.hidden = element_text(settings, "Hidden")
+        .map(|v| v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
     // actions
     for ex in blocks(xml, "Exec") {
         t.actions.push(TaskAction {
@@ -115,14 +125,20 @@ fn parse_task(xml: &str, path: String) -> TaskInfo {
     }
     for ch in blocks(xml, "ComHandler") {
         let clsid = element_text(ch, "ClassId").unwrap_or_default();
-        t.actions.push(TaskAction { command: format!("COM handler {clsid}"), args: element_text(ch, "Data").unwrap_or_default(), workdir: String::new() });
+        t.actions.push(TaskAction {
+            command: format!("COM handler {clsid}"),
+            args: element_text(ch, "Data").unwrap_or_default(),
+            workdir: String::new(),
+        });
     }
     // triggers: direct children of <Triggers> whose name ends with "Trigger"
     if let Some(tr) = blocks(xml, "Triggers").into_iter().next() {
         let mut i = 0;
         while let Some(rel) = tr[i..].find('<') {
             let lt = i + rel;
-            let Some(gt_rel) = tr[lt..].find('>') else { break };
+            let Some(gt_rel) = tr[lt..].find('>') else {
+                break;
+            };
             let gt = lt + gt_rel;
             let tag = &tr[lt + 1..gt];
             if !tag.starts_with(['/', '!', '?']) {
@@ -144,7 +160,13 @@ pub fn all() -> (Vec<TaskInfo>, usize) {
     let root = format!(r"{}\System32\Tasks", super::sysinfo::windows_dir());
     let mut tasks = Vec::new();
     let mut failed = 0usize;
-    walk(Path::new(&root), Path::new(&root), 0, &mut tasks, &mut failed);
+    walk(
+        Path::new(&root),
+        Path::new(&root),
+        0,
+        &mut tasks,
+        &mut failed,
+    );
     tasks.sort_by(|a, b| a.path.cmp(&b.path));
     (tasks, failed)
 }
@@ -171,7 +193,10 @@ fn walk(dir: &Path, root: &Path, depth: usize, tasks: &mut Vec<TaskInfo>, failed
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;
-                if e.metadata().map(|m| m.file_attributes() & 0x400 != 0).unwrap_or(false) {
+                if e.metadata()
+                    .map(|m| m.file_attributes() & 0x400 != 0)
+                    .unwrap_or(false)
+                {
                     continue;
                 }
             }
@@ -230,8 +255,14 @@ mod tests {
     #[test]
     fn reads_the_live_task_folder() {
         let (tasks, failed) = all();
-        assert!(tasks.len() > 30, "{} tasks, {failed} unreadable", tasks.len());
-        assert!(tasks.iter().any(|t| t.path.to_ascii_lowercase().contains("microsoft\\windows")));
+        assert!(
+            tasks.len() > 30,
+            "{} tasks, {failed} unreadable",
+            tasks.len()
+        );
+        assert!(tasks
+            .iter()
+            .any(|t| t.path.to_ascii_lowercase().contains("microsoft\\windows")));
         assert!(tasks.iter().all(|t| t.path.starts_with('\\')));
     }
 }

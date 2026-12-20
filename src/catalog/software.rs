@@ -204,18 +204,38 @@ pub struct ChromiumBrowser {
 pub const CHROMIUM: &[ChromiumBrowser] = &[
     ChromiumBrowser {
         name: "Google Chrome",
-        exes: &[r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe", r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"],
+        exes: &[
+            r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+            r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+            r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+        ],
         user_data: &[r"%LOCALAPPDATA%\Google\Chrome\User Data"],
         min_major: 110,
     },
     ChromiumBrowser {
         name: "Microsoft Edge",
-        exes: &[r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+        exes: &[
+            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+        ],
         user_data: &[r"%LOCALAPPDATA%\Microsoft\Edge\User Data"],
         min_major: 110,
     },
-    ChromiumBrowser { name: "Brave", exes: &[r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe", r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"], user_data: &[r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data"], min_major: 1 },
-    ChromiumBrowser { name: "Vivaldi", exes: &[r"%LOCALAPPDATA%\Vivaldi\Application\vivaldi.exe"], user_data: &[r"%LOCALAPPDATA%\Vivaldi\User Data"], min_major: 1 },
+    ChromiumBrowser {
+        name: "Brave",
+        exes: &[
+            r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ],
+        user_data: &[r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data"],
+        min_major: 1,
+    },
+    ChromiumBrowser {
+        name: "Vivaldi",
+        exes: &[r"%LOCALAPPDATA%\Vivaldi\Application\vivaldi.exe"],
+        user_data: &[r"%LOCALAPPDATA%\Vivaldi\User Data"],
+        min_major: 1,
+    },
 ];
 
 pub struct GeckoBrowser {
@@ -227,15 +247,35 @@ pub struct GeckoBrowser {
 }
 
 pub const GECKO: &[GeckoBrowser] = &[
-    GeckoBrowser { name: "Mozilla Firefox", exes: &[r"%ProgramFiles%\Mozilla Firefox\firefox.exe", r"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe"], profile_parents: &[r"%APPDATA%\Mozilla\Firefox\Profiles"], min_major: 110 },
-    GeckoBrowser { name: "Mozilla Thunderbird", exes: &[r"%ProgramFiles%\Mozilla Thunderbird\thunderbird.exe", r"%ProgramFiles(x86)%\Mozilla Thunderbird\thunderbird.exe"], profile_parents: &[r"%APPDATA%\Mozilla\Thunderbird\Profiles"], min_major: 110 },
+    GeckoBrowser {
+        name: "Mozilla Firefox",
+        exes: &[
+            r"%ProgramFiles%\Mozilla Firefox\firefox.exe",
+            r"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe",
+        ],
+        profile_parents: &[r"%APPDATA%\Mozilla\Firefox\Profiles"],
+        min_major: 110,
+    },
+    GeckoBrowser {
+        name: "Mozilla Thunderbird",
+        exes: &[
+            r"%ProgramFiles%\Mozilla Thunderbird\thunderbird.exe",
+            r"%ProgramFiles(x86)%\Mozilla Thunderbird\thunderbird.exe",
+        ],
+        profile_parents: &[r"%APPDATA%\Mozilla\Thunderbird\Profiles"],
+        min_major: 110,
+    },
 ];
 
 /// Bank / USB-key helper extensions: `nativeMessaging` to the local USB-key middleware is their
 /// normal way of working, so that permission alone is not reported as high risk for them.
 pub fn is_bank_extension(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    const KEYS: &[&str] = &["银行", "建行", "工行", "农行", "中行", "交行", "招行", "邮储", "中信", "光大", "民生", "浦发", "兴业", "广发", "网银", "ukey", "usbkey", "u-key", "u盾", "ccb", "icbc", "bank", "金融", "证书", "psbc"];
+    const KEYS: &[&str] = &[
+        "银行", "建行", "工行", "农行", "中行", "交行", "招行", "邮储", "中信", "光大", "民生",
+        "浦发", "兴业", "广发", "网银", "ukey", "usbkey", "u-key", "u盾", "ccb", "icbc", "bank",
+        "金融", "证书", "psbc",
+    ];
     KEYS.iter().any(|k| n.contains(k))
 }
 

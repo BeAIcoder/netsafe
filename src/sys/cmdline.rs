@@ -34,7 +34,11 @@ pub fn split_command(cmd: &str) -> (String, String) {
     }
     // first token that looks like an executable name (e.g. "rundll32.exe user32.dll,...")
     let first = s.split_whitespace().next().unwrap_or(s);
-    if base_lower(first).ends_with(".exe") || base_lower(first).ends_with(".com") || base_lower(first).ends_with(".bat") || base_lower(first).ends_with(".cmd") {
+    if base_lower(first).ends_with(".exe")
+        || base_lower(first).ends_with(".com")
+        || base_lower(first).ends_with(".bat")
+        || base_lower(first).ends_with(".cmd")
+    {
         return (first.to_string(), s[first.len()..].trim().to_string());
     }
     // otherwise cut before a switch like " -" or " /" when present
@@ -54,15 +58,37 @@ pub fn base_lower(program: &str) -> String {
 /// writable by users. `ProgramData` is deliberately not listed: its subfolders are only writable
 /// when their ACL says so, which is what `security::evaluate` checks separately.
 pub fn is_user_area(path: &str) -> bool {
-    let p = crate::sys::sysinfo::expand_env(path).to_ascii_lowercase().replace('/', "\\");
-    let p = p.strip_prefix(r"\??\").unwrap_or(&p).strip_prefix(r"\\?\").unwrap_or(&p).to_string();
-    let markers = [r"\appdata\", r"\users\public\", r"\temp\", r"\downloads\", r"\$recycle.bin", r"\windows\system32\spool\drivers\", r"\windows\debug\", r"\windows\help\", r"\windows\media\", r"\windows\addins\"];
+    let p = crate::sys::sysinfo::expand_env(path)
+        .to_ascii_lowercase()
+        .replace('/', "\\");
+    let p = p
+        .strip_prefix(r"\??\")
+        .unwrap_or(&p)
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&p)
+        .to_string();
+    let markers = [
+        r"\appdata\",
+        r"\users\public\",
+        r"\temp\",
+        r"\downloads\",
+        r"\$recycle.bin",
+        r"\windows\system32\spool\drivers\",
+        r"\windows\debug\",
+        r"\windows\help\",
+        r"\windows\media\",
+        r"\windows\addins\",
+    ];
     if markers.iter().any(|m| p.contains(m)) {
         return true;
     }
     // a bare drive root (e.g. "d:\tool.exe")
     let b = p.as_bytes();
-    b.len() >= 4 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && !p[3..].contains('\\')
+    b.len() >= 4
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && b[2] == b'\\'
+        && !p[3..].contains('\\')
 }
 
 fn system_root() -> String {
@@ -85,7 +111,9 @@ pub fn expand_service_path(path: &str) -> String {
 
 /// Is this program path part of Windows itself (`%SystemRoot%\...`)?
 pub fn is_under_windows(path: &str) -> bool {
-    let p = crate::sys::sysinfo::expand_env(path).to_ascii_lowercase().replace('/', "\\");
+    let p = crate::sys::sysinfo::expand_env(path)
+        .to_ascii_lowercase()
+        .replace('/', "\\");
     p.starts_with(&system_root())
 }
 
@@ -110,10 +138,16 @@ mod tests {
     fn user_areas() {
         assert!(is_user_area(r"C:\Users\bob\AppData\Roaming\X\a.exe"));
         assert!(is_user_area(r"C:\Users\Public\x.exe"));
-        assert!(!is_user_area(r"C:\ProgramData\X\y.exe"), "ProgramData depends on the folder ACL, not the prefix");
+        assert!(
+            !is_user_area(r"C:\ProgramData\X\y.exe"),
+            "ProgramData depends on the folder ACL, not the prefix"
+        );
         assert!(is_user_area(r"D:\tool.exe"));
         assert!(!is_user_area(r"C:\Program Files\X\a.exe"));
         assert!(!is_user_area(r"C:\Windows\System32\svchost.exe"));
-        assert_eq!(expand_service_path(r"\SystemRoot\System32\x.exe -k"), format!(r"{}\System32\x.exe -k", crate::sys::sysinfo::windows_dir()));
+        assert_eq!(
+            expand_service_path(r"\SystemRoot\System32\x.exe -k"),
+            format!(r"{}\System32\x.exe -k", crate::sys::sysinfo::windows_dir())
+        );
     }
 }

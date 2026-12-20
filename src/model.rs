@@ -91,15 +91,18 @@ pub enum Severity {
 
 impl Severity {
     pub fn is_issue(self) -> bool {
-        matches!(self, Severity::Critical | Severity::High | Severity::Medium | Severity::Low | Severity::Info)
+        matches!(
+            self,
+            Severity::Critical | Severity::High | Severity::Medium | Severity::Low | Severity::Info
+        )
     }
 
-    /// Points subtracted from the 100-point score.
+    /// Points subtracted from the 100-point score. Used per finding in `ScanReport::score`.
     pub fn penalty(self) -> i32 {
         match self {
-            Severity::Critical => 15,
-            Severity::High => 8,
-            Severity::Medium => 3,
+            Severity::Critical => 25,
+            Severity::High => 12,
+            Severity::Medium => 5,
             Severity::Low => 1,
             Severity::Info | Severity::Ok | Severity::Skipped | Severity::Error => 0,
         }
@@ -132,12 +135,41 @@ impl Severity {
     }
 }
 
+/// How certain a finding is. `Confirmed` findings are direct observations of a risky setting or
+/// state; `Review` findings are heuristic signals (unsigned binaries, user-writable locations,
+/// browser extension permissions ...) that need a person to claim them. Review findings count
+/// for half their severity penalty in the score so noise cannot outweigh confirmed exposures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    #[default]
+    Confirmed,
+    Review,
+}
+
+impl Tier {
+    pub fn name(self) -> String {
+        match self {
+            Tier::Confirmed => t!("确定", "Confirmed"),
+            Tier::Review => t!("需确认", "Needs review"),
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Tier::Confirmed => "confirmed",
+            Tier::Review => "review",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finding {
     pub id: String,
     pub check_id: String,
     pub domain: Domain,
     pub severity: Severity,
+    #[serde(default)]
+    pub tier: Tier,
     pub title: String,
     /// Why it matters / what was found, in plain words.
     pub detail: String,
@@ -149,6 +181,20 @@ pub struct Finding {
     pub fix: Option<String>,
     /// Steps that must be done by hand (router, passwords, BIOS ...).
     pub manual: Vec<String>,
+}
+
+impl Finding {
+    /// Penalty this finding contributes to its domain score. Review-tier (heuristic) findings
+    /// contribute half of the severity penalty, rounded up, so they matter but cannot drown out
+    /// confirmed exposures.
+    pub fn points(&self) -> i32 {
+        let p = self.severity.penalty();
+        if self.tier == Tier::Review {
+            (p + 1) / 2
+        } else {
+            p
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -168,7 +214,11 @@ impl CheckResult {
         if self.error.is_some() {
             return Severity::Error;
         }
-        self.findings.iter().map(|f| f.severity).min().unwrap_or(Severity::Skipped)
+        self.findings
+            .iter()
+            .map(|f| f.severity)
+            .min()
+            .unwrap_or(Severity::Skipped)
     }
 }
 
@@ -189,6 +239,9 @@ pub struct Meta {
     pub last_boot: String,
     pub ui_language: String,
     pub lookback_days: u32,
+    /// True when the scan was stopped by the user before every check ran (partial report).
+    #[serde(default)]
+    pub canceled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -206,51 +259,41 @@ impl ScanReport {
         self.findings().filter(|f| f.severity == sev).count()
     }
 
-    /// Score from 0 to 100. Every domain starts at 100 and loses points per severity level that
-    /// is present in it (critical -25, high -12, medium -5, low -1), so a dozen similar findings
-    /// in one domain do not collapse the score. The total is the mean of the twelve domains.
+    /// Score from 0 to 100. Every domain starts at 100 and loses the points of each finding in it
+    /// (critical 25, high 12, medium 5, low 1; a review-tier finding counts half), floored at 0.
+    /// The total blends the mean of the thirteen domains (40%) with the weakest domain (60%): a
+    /// weak spot in one domain matters, while overall spread still counts. The score is floored at
+    /// 0 and reaches 0 when every domain is emptied, so the full 0–100 range is reachable.
     pub fn score(&self) -> i32 {
         let mut total = 0i32;
+        let mut worst = 100i32;
         for d in Domain::ALL {
-            let mut crit = false;
-            let mut high = false;
-            let mut med = false;
-            let mut low = false;
+            let mut pen = 0i32;
             for f in self.findings().filter(|f| f.domain == d) {
-                match f.severity {
-                    Severity::Critical => crit = true,
-                    Severity::High => high = true,
-                    Severity::Medium => med = true,
-                    Severity::Low => low = true,
-                    _ => {}
-                }
+                pen += f.points();
             }
-            let mut pen = 0;
-            if crit {
-                pen += 25;
-            }
-            if high {
-                pen += 12;
-            }
-            if med {
-                pen += 5;
-            }
-            if low {
-                pen += 1;
-            }
-            total += (100 - pen).max(0);
+            let ds = (100 - pen).max(0);
+            total += ds;
+            worst = worst.min(ds);
         }
-        (total as f32 / Domain::ALL.len() as f32).round() as i32
+        let mean = total as f32 / Domain::ALL.len() as f32;
+        (0.4 * mean + 0.6 * worst as f32).round().clamp(0.0, 100.0) as i32
     }
 
     pub fn issue_count(&self) -> usize {
-        self.findings().filter(|f| f.severity.is_issue() && f.severity != Severity::Info).count()
+        self.findings()
+            .filter(|f| f.severity.is_issue() && f.severity != Severity::Info)
+            .count()
     }
 
     /// Issues sorted by severity, then by domain order.
     pub fn sorted_findings(&self) -> Vec<&Finding> {
         let mut v: Vec<&Finding> = self.findings().filter(|f| f.severity.is_issue()).collect();
-        v.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.domain.cmp(&b.domain)));
+        v.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
         v
     }
 }
@@ -272,6 +315,7 @@ mod tests {
                     check_id: "c".into(),
                     domain: Domain::Accounts,
                     severity: *s,
+                    tier: Tier::Confirmed,
                     title: String::new(),
                     detail: String::new(),
                     evidence: vec![],
@@ -300,35 +344,85 @@ mod tests {
                 last_boot: String::new(),
                 ui_language: String::new(),
                 lookback_days: 14,
+                canceled: false,
             },
             results,
         }
     }
 
+    /// Builds a report with `n` findings of `sev` (tier `Review` when asked) in `domain`.
+    fn pile(domain: Domain, sev: Severity, n: usize, tier: Tier) -> ScanReport {
+        let mut r = report(&[]);
+        let mut findings = Vec::new();
+        for i in 0..n {
+            findings.push(Finding {
+                id: format!("c#{i}"),
+                check_id: "c".into(),
+                domain,
+                severity: sev,
+                tier,
+                title: String::new(),
+                detail: String::new(),
+                evidence: vec![],
+                advice: String::new(),
+                fix: None,
+                manual: vec![],
+            });
+        }
+        r.results.push(CheckResult {
+            id: "c".into(),
+            domain,
+            title: String::new(),
+            weight: 1,
+            findings,
+            elapsed_ms: 0,
+            error: None,
+        });
+        r
+    }
+
     #[test]
-    fn score_per_domain_and_floors() {
+    fn score_per_finding_and_floors() {
         // clean machine
         assert_eq!(report(&[Severity::Ok, Severity::Ok]).score(), 100);
-        // one High in one domain: that domain 88, the others 100 -> 99
+        // one High in Firewall: that domain 88, mean 99.08; 0.4*99.08 + 0.6*88 = 92.4 -> 92
         let mut r = report(&[Severity::High]);
         r.results[0].domain = Domain::Firewall;
         r.results[0].findings[0].domain = Domain::Firewall;
-        assert_eq!(r.score(), 99);
-        // several findings of the same severity in one domain count once: Accounts 95, others
-        // 100 -> (95 + 1100) / 12 = 99.58 -> 100
-        let r = report(&[Severity::Medium; 6]);
-        assert_eq!(r.score(), 100);
-        // a medium in every domain: each domain 95 -> 95
-        let mut res = vec![];
-        for d in Domain::ALL {
-            let mut rr = report(&[Severity::Critical]);
-            rr.results[0].domain = d;
-            rr.results[0].findings[0].domain = d;
-            res.extend(rr.results);
-        }
+        assert_eq!(r.score(), 92);
+        // findings count one by one: six Mediums in one domain cost 30 -> 70 there;
+        // 0.4*97.69 + 0.6*70 = 81.1 -> 81
+        let r = pile(Domain::Accounts, Severity::Medium, 6, Tier::Confirmed);
+        assert_eq!(r.score(), 81);
+        // a Critical in every domain: each domain 75 -> 75
         let mut r = report(&[]);
-        r.results = res;
+        for d in Domain::ALL {
+            r.results
+                .extend(pile(d, Severity::Critical, 1, Tier::Confirmed).results);
+        }
         assert_eq!(r.score(), 75);
+        // the score reaches 0: four Criticals in every domain empty every domain
+        let mut r = report(&[]);
+        for d in Domain::ALL {
+            r.results
+                .extend(pile(d, Severity::Critical, 4, Tier::Confirmed).results);
+        }
+        assert_eq!(r.score(), 0);
+    }
+
+    #[test]
+    fn review_tier_counts_half() {
+        // a review-tier High costs 6 instead of 12
+        let f = &pile(Domain::Firewall, Severity::High, 1, Tier::Review).results[0].findings[0];
+        assert_eq!(f.points(), 6);
+        let c = &pile(Domain::Firewall, Severity::High, 1, Tier::Confirmed).results[0].findings[0];
+        assert_eq!(c.points(), 12);
+        // four review Highs in one domain: 100 - 24 = 76 -> 0.4*98.15 + 0.6*76 = 84.9 -> 85
+        let r = pile(Domain::Firewall, Severity::High, 4, Tier::Review);
+        assert_eq!(r.score(), 85);
+        // the same four confirmed Highs: 100 - 48 = 52 -> 0.4*96.31 + 0.6*52 = 69.7 -> 70
+        let r = pile(Domain::Firewall, Severity::High, 4, Tier::Confirmed);
+        assert_eq!(r.score(), 70);
     }
 
     #[test]
@@ -336,7 +430,7 @@ mod tests {
         assert!(Severity::Critical < Severity::High);
         assert!(Severity::High < Severity::Medium);
         assert!(Severity::Info < Severity::Ok);
-        assert!(Severity::Ok.is_issue() == false);
+        assert!(!Severity::Ok.is_issue());
         assert!(Severity::Info.is_issue());
     }
 }

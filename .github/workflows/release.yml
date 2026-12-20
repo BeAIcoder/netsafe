@@ -34,22 +34,41 @@ jobs:
         shell: pwsh
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env.SIGN_PFX_BASE64))
           $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found on the runner' }
-          & $signtool.FullName sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 target\release\NetSafe.exe
-          if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+          foreach ($exe in @('target\release\NetSafe.exe', 'target\release\netsafe-cli.exe')) {
+            & $signtool.FullName sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $exe with exit code $LASTEXITCODE" }
+            $s = Get-AuthenticodeSignature $exe
+            Write-Host ("signature: " + $exe + " -> " + $s.Status + " | " + $s.SignerCertificate.Subject)
+            if ($s.Status -ne 'Valid') { throw ("signature is not valid for $exe : " + $s.Status) }
+          }
           Remove-Item $pfx -Force -ErrorAction SilentlyContinue
-          $s = Get-AuthenticodeSignature target\release\NetSafe.exe
-          Write-Host ("signature: " + $s.Status + " | " + $s.SignerCertificate.Subject)
-          if ($s.Status -ne 'Valid') { throw ("signature is not valid: " + $s.Status) }
+
+      - name: SBOM (CycloneDX/Syft, SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          file: target/release/NetSafe.exe
+          format: spdx-json
+          output-file: target/release/NetSafe.exe.spdx.json
+
+      - name: SBOM for netsafe-cli.exe
+        uses: anchore/sbom-action@v0
+        with:
+          file: target/release/netsafe-cli.exe
+          format: spdx-json
+          output-file: target/release/netsafe-cli.exe.spdx.json
 
       - name: Checksums
         shell: pwsh
         run: |
-          $hash = (Get-FileHash target/release/NetSafe.exe -Algorithm SHA256).Hash.ToLower()
-          "SHA256 (NetSafe.exe) = $hash" | Out-File -Encoding ascii target/release/NetSafe.exe.sha256
+          $lines = foreach ($name in @('NetSafe.exe', 'netsafe-cli.exe')) {
+            $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLower()
+            "SHA256 ($name) = $hash"
+          }
+          $lines | Out-File -Encoding ascii target/release/SHA256SUMS.txt
 
       - name: Create GitHub release
         if: startsWith(github.ref, 'refs/tags/')
@@ -58,4 +77,8 @@ jobs:
           generate_release_notes: true
           files: |
             target/release/NetSafe.exe
-            target/release/NetSafe.exe.sha256
+            target/release/netsafe-cli.exe
+            target/release/SHA256SUMS.txt
+            target/release/NetSafe.exe.spdx.json
+            target/release/netsafe-cli.exe.spdx.json
+

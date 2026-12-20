@@ -22,11 +22,71 @@ use crate::sys::scm;
 use crate::{t, tf};
 
 pub fn register(v: &mut Vec<CheckDef>) {
-    add(v, "ports_public_exposure", Domain::Ports, 4, false, || t!("公用网络放行的高危端口", "High-risk ports allowed on public networks"), public_exposure);
-    add(v, "ports_malware_activity", Domain::Ports, 3, false, || t!("木马/后门常用端口的监听与外联", "Listeners and outbound connections on malware/backdoor ports"), malware_activity);
-    add(v, "ports_discovery_protocols", Domain::Ports, 3, false, || t!("发现协议与 UPnP 服务", "Discovery protocols and UPnP services"), discovery_protocols);
-    add(v, "ports_listeners", Domain::Ports, 1, false, || t!("高危端口监听清单", "High-risk port listener inventory"), listeners);
-    add(v, "ports_blocked_log", Domain::Ports, 3, false, || t!("防火墙拦截日志（端口扫描/暴力破解尝试）", "Firewall log: port scans and brute-force attempts"), blocked_log);
+    add(
+        v,
+        "ports_public_exposure",
+        Domain::Ports,
+        4,
+        false,
+        || {
+            t!(
+                "公用网络放行的高危端口",
+                "High-risk ports allowed on public networks"
+            )
+        },
+        public_exposure,
+    );
+    add(
+        v,
+        "ports_malware_activity",
+        Domain::Ports,
+        3,
+        false,
+        || {
+            t!(
+                "木马/后门常用端口的监听与外联",
+                "Listeners and outbound connections on malware/backdoor ports"
+            )
+        },
+        malware_activity,
+    );
+    add(
+        v,
+        "ports_discovery_protocols",
+        Domain::Ports,
+        3,
+        false,
+        || {
+            t!(
+                "发现协议与 UPnP 服务",
+                "Discovery protocols and UPnP services"
+            )
+        },
+        discovery_protocols,
+    );
+    add(
+        v,
+        "ports_listeners",
+        Domain::Ports,
+        1,
+        false,
+        || t!("高危端口监听清单", "High-risk port listener inventory"),
+        listeners,
+    );
+    add(
+        v,
+        "ports_blocked_log",
+        Domain::Ports,
+        3,
+        false,
+        || {
+            t!(
+                "防火墙拦截日志（端口扫描/暴力破解尝试）",
+                "Firewall log: port scans and brute-force attempts"
+            )
+        },
+        blocked_log,
+    );
 }
 
 /// Does an `INetFwRule::LocalPorts` value cover `port`? `*`, `Any` or an empty value means every
@@ -77,9 +137,17 @@ fn listener_map(rows: &[netports::PortRow], procs: &[Proc]) -> HashMap<(String, 
     let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
     let mut m: HashMap<(String, u16), Vec<String>> = HashMap::new();
     for r in rows.iter().filter(|r| !r.loopback_only()) {
-        let pname = by_pid.get(&r.pid).map(|p| p.name.clone()).unwrap_or_else(|| "?".into());
-        let line = format!("{} {}:{} {} (pid {})", r.proto, r.local_addr, r.local_port, pname, r.pid);
-        let e = m.entry((r.proto.to_ascii_uppercase(), r.local_port)).or_default();
+        let pname = by_pid
+            .get(&r.pid)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "?".into());
+        let line = format!(
+            "{} {}:{} {} (pid {})",
+            r.proto, r.local_addr, r.local_port, pname, r.pid
+        );
+        let e = m
+            .entry((r.proto.to_ascii_uppercase(), r.local_port))
+            .or_default();
         if e.len() < 8 && !e.contains(&line) {
             e.push(line);
         }
@@ -88,15 +156,22 @@ fn listener_map(rows: &[netports::PortRow], procs: &[Proc]) -> HashMap<(String, 
 }
 
 /// (proto, port) -> unique listener process names (non-loopback).
-fn listener_names(rows: &[netports::PortRow], procs: &[Proc]) -> HashMap<(String, u16), Vec<String>> {
+fn listener_names(
+    rows: &[netports::PortRow],
+    procs: &[Proc],
+) -> HashMap<(String, u16), Vec<String>> {
     let by_pid: HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
     let mut m: HashMap<(String, u16), Vec<String>> = HashMap::new();
     for r in rows.iter().filter(|r| !r.loopback_only()) {
-        let Some(p) = by_pid.get(&r.pid) else { continue };
+        let Some(p) = by_pid.get(&r.pid) else {
+            continue;
+        };
         if p.name.is_empty() {
             continue;
         }
-        let e = m.entry((r.proto.to_ascii_uppercase(), r.local_port)).or_default();
+        let e = m
+            .entry((r.proto.to_ascii_uppercase(), r.local_port))
+            .or_default();
         if !e.iter().any(|x| x.eq_ignore_ascii_case(&p.name)) {
             e.push(p.name.clone());
         }
@@ -132,7 +207,12 @@ fn app_matches_listener(app: &str, listeners: &[String]) -> bool {
 /// capability rules (e.g. "Microsoft Store"): the package scope is not visible through
 /// `INetFwRule`, so such a rule must not be read as "every program on every port".
 fn allow_rule_exposes(r: &FwRule, proto: &str, port: u16, listeners: &[String]) -> bool {
-    if !(r.enabled && r.allow && r.inbound && r.applies_to(PROFILE_PUBLIC) && rule_covers(r, proto, port)) {
+    if !(r.enabled
+        && r.allow
+        && r.inbound
+        && r.applies_to(PROFILE_PUBLIC)
+        && rule_covers(r, proto, port))
+    {
         return false;
     }
     if app_is_any(&r.app) {
@@ -186,20 +266,38 @@ fn public_exposure(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let mut protected_notes: Vec<String> = Vec::new();
     let mut checked = 0usize;
     for rp in catalog::RISK_PORTS.iter().filter(|p| p.shield) {
-        let svc = if crate::i18n::zh() { rp.service_zh } else { rp.service_en };
-        let threat = if crate::i18n::zh() { rp.threat_zh } else { rp.threat_en };
+        let svc = if crate::i18n::zh() {
+            rp.service_zh
+        } else {
+            rp.service_en
+        };
+        let threat = if crate::i18n::zh() {
+            rp.threat_zh
+        } else {
+            rp.threat_en
+        };
         for proto in protos_of(rp.proto) {
             checked += 1;
-            let blocks: Vec<&FwRule> = rules.iter().filter(|r| block_rule_protects(r, proto, rp.port)).collect();
+            let blocks: Vec<&FwRule> = rules
+                .iter()
+                .filter(|r| block_rule_protects(r, proto, rp.port))
+                .collect();
             if !blocks.is_empty() && !default_open {
-                protected_notes.push(format!("{proto} {} ({svc}): blocked by rule {:?}", rp.port, blocks[0].name));
+                protected_notes.push(format!(
+                    "{proto} {} ({svc}): blocked by rule {:?}",
+                    rp.port, blocks[0].name
+                ));
                 continue;
             }
-            let names: Vec<String> = lis_names.get(&(proto.to_string(), rp.port)).cloned().unwrap_or_default();
+            let names: Vec<String> = lis_names
+                .get(&(proto.to_string(), rp.port))
+                .cloned()
+                .unwrap_or_default();
             let allows: Vec<&FwRule> = rules
                 .iter()
                 .filter(|r| {
-                    !catalog::is_shield_rule(&r.name) && allow_rule_exposes(r, proto, rp.port, &names)
+                    !catalog::is_shield_rule(&r.name)
+                        && allow_rule_exposes(r, proto, rp.port, &names)
                 })
                 .collect();
             if allows.is_empty() && !default_open {
@@ -214,8 +312,18 @@ fn public_exposure(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 ));
             }
             for r in allows.iter().take(3) {
-                let app = if app_is_any(&r.app) { String::new() } else { format!(" app={}", r.app) };
-                ev.push_str(&format!(" | allowed by {:?} [{}]{} remote={}", r.name, r.profiles_text(), app, r.remote_addresses));
+                let app = if app_is_any(&r.app) {
+                    String::new()
+                } else {
+                    format!(" app={}", r.app)
+                };
+                ev.push_str(&format!(
+                    " | allowed by {:?} [{}]{} remote={}",
+                    r.name,
+                    r.profiles_text(),
+                    app,
+                    r.remote_addresses
+                ));
             }
             if allows.len() > 3 {
                 ev.push_str(&format!(" (+{} more rules)", allows.len() - 3));
@@ -247,7 +355,11 @@ fn public_exposure(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         out.push(f);
         return Ok(out);
     }
-    let worst = exposed.iter().map(|(s, _)| *s).min().unwrap_or(Severity::Medium);
+    let worst = exposed
+        .iter()
+        .map(|(s, _)| *s)
+        .min()
+        .unwrap_or(Severity::Medium);
     let high_n = exposed.iter().filter(|(s, _)| *s == Severity::High).count();
     let mut f = ctx.finding(
         worst,
@@ -284,7 +396,7 @@ fn malware_activity(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 continue;
             }
             match catalog::malware(r.local_port) {
-                Some(m) if m.proto.matches(&r.proto) => (m, "listen"),
+                Some(m) if m.proto.matches(r.proto) => (m, "listen"),
                 _ => continue,
             }
         } else if r.proto == "TCP" && r.state == "ESTABLISHED" {
@@ -321,7 +433,11 @@ fn malware_activity(ctx: &mut Ctx) -> Result<Vec<Finding>> {
         } else {
             Severity::Low
         };
-        let note = if crate::i18n::zh() { mp.note_zh } else { mp.note_en };
+        let note = if crate::i18n::zh() {
+            mp.note_zh
+        } else {
+            mp.note_en
+        };
         let line = if kind == "listen" {
             format!(
                 "{sev} {kind}: {} {}:{} → {pname} (pid {}){} | {}: {}",
@@ -329,7 +445,11 @@ fn malware_activity(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 r.local_addr,
                 r.local_port,
                 r.pid,
-                if ppath.is_empty() { String::new() } else { format!(" — {ppath}") },
+                if ppath.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {ppath}")
+                },
                 mp.name,
                 note,
                 sev = sev.name()
@@ -343,13 +463,21 @@ fn malware_activity(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 r.remote_addr,
                 r.remote_port,
                 r.pid,
-                if ppath.is_empty() { String::new() } else { format!(" — {ppath}") },
+                if ppath.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {ppath}")
+                },
                 mp.name,
                 note,
                 sev = sev.name()
             )
         };
-        let line = if user_area { format!("{line} [process is in a user-writable directory]") } else { line };
+        let line = if user_area {
+            format!("{line} [process is in a user-writable directory]")
+        } else {
+            line
+        };
         hits.push((sev, line));
     }
 
@@ -413,7 +541,10 @@ fn malware_activity(ctx: &mut Ctx) -> Result<Vec<Finding>> {
 /// Discovery / legacy broadcast protocols: SSDP, UPnP, WS-Discovery / Function Discovery, mDNS.
 fn discovery_protocols(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     let services: [(&str, &str); 4] = [
-        ("FDResPub", "Function Discovery Resource Publication / WS-Discovery"),
+        (
+            "FDResPub",
+            "Function Discovery Resource Publication / WS-Discovery",
+        ),
         ("fdPHost", "Function Discovery Provider Host"),
         ("SSDPSRV", "SSDP Discovery"),
         ("upnphost", "UPnP Device Host"),
@@ -436,11 +567,18 @@ fn discovery_protocols(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             Err(_) => ev.push(format!("{name} ({label}): not installed")),
         }
     }
-    let mdns_val = reg::get_u32_opt(Root::Lm, r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters", "EnableMDNS");
+    let mdns_val = reg::get_u32_opt(
+        Root::Lm,
+        r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters",
+        "EnableMDNS",
+    );
     let mdns_on = mdns_val != Some(0);
     ev.push(format!("Dnscache\\Parameters\\EnableMDNS = {mdns_val:?} (absent/non-zero = mDNS responder enabled)"));
     if !mdns_on && active.is_empty() {
-        let mut f = ctx.ok(t!("SSDP / UPnP / WS-Discovery / mDNS 发现服务均已禁用", "SSDP / UPnP / WS-Discovery / mDNS discovery services are disabled"));
+        let mut f = ctx.ok(t!(
+            "SSDP / UPnP / WS-Discovery / mDNS 发现服务均已禁用",
+            "SSDP / UPnP / WS-Discovery / mDNS discovery services are disabled"
+        ));
         f.evidence = ev;
         return Ok(vec![f]);
     }
@@ -478,13 +616,21 @@ fn listeners(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     };
     let mut lines: Vec<String> = Vec::new();
     for rp in catalog::RISK_PORTS.iter().filter(|p| p.shield) {
-        let svc = if crate::i18n::zh() { rp.service_zh } else { rp.service_en };
+        let svc = if crate::i18n::zh() {
+            rp.service_zh
+        } else {
+            rp.service_en
+        };
         for proto in protos_of(rp.proto) {
             let key = (proto.to_string(), rp.port);
             let Some(l) = lis.get(&key) else { continue };
             let names: Vec<String> = lis_names.get(&key).cloned().unwrap_or_default();
-            let block_pub = fw_rules.iter().any(|r| block_rule_protects(r, proto, rp.port));
-            let allow_pub = fw_rules.iter().any(|r| !catalog::is_shield_rule(&r.name) && allow_rule_exposes(r, proto, rp.port, &names));
+            let block_pub = fw_rules
+                .iter()
+                .any(|r| block_rule_protects(r, proto, rp.port));
+            let allow_pub = fw_rules.iter().any(|r| {
+                !catalog::is_shield_rule(&r.name) && allow_rule_exposes(r, proto, rp.port, &names)
+            });
             let state = if block_pub {
                 "public: blocked by rule".to_string()
             } else if allow_pub {
@@ -492,11 +638,18 @@ fn listeners(ctx: &mut Ctx) -> Result<Vec<Finding>> {
             } else {
                 "public: not allowed".to_string()
             };
-            lines.push(format!("{proto} {} ({svc}) — {} | {state}", rp.port, l.join("; ")));
+            lines.push(format!(
+                "{proto} {} ({svc}) — {} | {state}",
+                rp.port,
+                l.join("; ")
+            ));
         }
     }
     if lines.is_empty() {
-        return Ok(vec![ctx.ok(t!("端口目录中没有任何高危端口对非回环地址监听", "No port from the high-risk catalog is listening on a non-loopback address"))]);
+        return Ok(vec![ctx.ok(t!(
+            "端口目录中没有任何高危端口对非回环地址监听",
+            "No port from the high-risk catalog is listening on a non-loopback address"
+        ))]);
     }
     let mut f = ctx.finding(
         Severity::Info,
@@ -542,7 +695,9 @@ struct LogStats {
 
 fn firewall_log_path() -> String {
     for key in ["PublicProfile", "StandardProfile", "DomainProfile"] {
-        let path = format!(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging");
+        let path = format!(
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{key}\Logging"
+        );
         if let Some(p) = reg::get_string_opt(Root::Lm, &path, "LogFilePath") {
             let p = p.trim();
             if !p.is_empty() {
@@ -550,10 +705,18 @@ fn firewall_log_path() -> String {
             }
         }
     }
-    format!(r"{}\System32\LogFiles\Firewall\pfirewall.log", crate::sys::sysinfo::windows_dir())
+    format!(
+        r"{}\System32\LogFiles\Firewall\pfirewall.log",
+        crate::sys::sysinfo::windows_dir()
+    )
 }
 
-fn log_field<'a>(f: &[&'a str], idx: &HashMap<String, usize>, name: &str, default: usize) -> &'a str {
+fn log_field<'a>(
+    f: &[&'a str],
+    idx: &HashMap<String, usize>,
+    name: &str,
+    default: usize,
+) -> &'a str {
     let i = idx.get(name).copied().unwrap_or(default);
     f.get(i).copied().unwrap_or("")
 }
@@ -587,7 +750,10 @@ fn parse_fw_log_lines<R: BufRead>(reader: R, cutoff: NaiveDateTime) -> LogStats 
         }
         let date = log_field(&f, &idx, "date", 0);
         let time = log_field(&f, &idx, "time", 1);
-        let Ok(ts) = NaiveDateTime::parse_from_str(&format!("{date} {time}"), "%Y-%m-%d %H:%M:%S") else { continue };
+        let Ok(ts) = NaiveDateTime::parse_from_str(&format!("{date} {time}"), "%Y-%m-%d %H:%M:%S")
+        else {
+            continue;
+        };
         if ts < cutoff {
             continue;
         }
@@ -598,7 +764,12 @@ fn parse_fw_log_lines<R: BufRead>(reader: R, cutoff: NaiveDateTime) -> LogStats 
         let proto = log_field(&f, &idx, "protocol", 3);
         let src = log_field(&f, &idx, "src-ip", 4);
         let dst_port: u16 = log_field(&f, &idx, "dst-port", 7).parse().unwrap_or(0);
-        let direction = f.iter().skip(8).find(|tok| tok.eq_ignore_ascii_case("RECEIVE") || tok.eq_ignore_ascii_case("SEND")).copied().unwrap_or("RECEIVE");
+        let direction = f
+            .iter()
+            .skip(8)
+            .find(|tok| tok.eq_ignore_ascii_case("RECEIVE") || tok.eq_ignore_ascii_case("SEND"))
+            .copied()
+            .unwrap_or("RECEIVE");
         st.drops += 1;
         if direction.eq_ignore_ascii_case("SEND") {
             st.outbound += 1;
@@ -655,7 +826,14 @@ fn top_ports(map: &BTreeMap<u16, usize>, n: usize) -> Vec<(u16, usize)> {
 
 fn port_label(port: u16) -> String {
     match catalog::RISK_PORTS.iter().find(|p| p.port == port) {
-        Some(p) => format!("{port} ({})", if crate::i18n::zh() { p.service_zh } else { p.service_en }),
+        Some(p) => format!(
+            "{port} ({})",
+            if crate::i18n::zh() {
+                p.service_zh
+            } else {
+                p.service_en
+            }
+        ),
         None => port.to_string(),
     }
 }
@@ -692,8 +870,17 @@ fn blocked_log(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     }
 
     if st.public_inbound > 0 {
-        let max_pub = st.public_sources.values().map(|a| a.count).max().unwrap_or(0);
-        let sev = if st.public_high_risk > 0 || max_pub >= 20 { Severity::Medium } else { Severity::Low };
+        let max_pub = st
+            .public_sources
+            .values()
+            .map(|a| a.count)
+            .max()
+            .unwrap_or(0);
+        let sev = if st.public_high_risk > 0 || max_pub >= 20 {
+            Severity::Medium
+        } else {
+            Severity::Low
+        };
         let mut f = ctx.finding(
             sev,
             tf!(
@@ -718,23 +905,39 @@ fn blocked_log(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 "public {ip}: {} attempt(s) → ports [{}]{}",
                 a.count,
                 ports.join(", "),
-                if a.high_risk > 0 { format!(" | high-risk targets: {}", a.high_risk) } else { String::new() }
+                if a.high_risk > 0 {
+                    format!(" | high-risk targets: {}", a.high_risk)
+                } else {
+                    String::new()
+                }
             ));
         }
         if !st.high_risk_ports.is_empty() {
             ev.push(format!(
                 "high-risk target ports: {}",
-                top_ports(&st.high_risk_ports, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+                top_ports(&st.high_risk_ports, 8)
+                    .iter()
+                    .map(|(p, c)| format!("{} ×{c}", port_label(*p)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         } else if !st.watched_ports.is_empty() {
             ev.push(format!(
                 "watched target ports: {}",
-                top_ports(&st.watched_ports, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+                top_ports(&st.watched_ports, 8)
+                    .iter()
+                    .map(|(p, c)| format!("{} ×{c}", port_label(*p)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
         ev.push(format!(
             "top target ports: {}",
-            top_ports(&st.by_port, 8).iter().map(|(p, c)| format!("{p} ×{c}")).collect::<Vec<_>>().join(", ")
+            top_ports(&st.by_port, 8)
+                .iter()
+                .map(|(p, c)| format!("{p} ×{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
         f.evidence = ev;
         f.advice = t!(
@@ -765,11 +968,19 @@ fn blocked_log(ctx: &mut Ctx) -> Result<Vec<Finding>> {
     )];
     for (ip, a) in top_sources(&st.private_sources, 6) {
         let ports: Vec<String> = a.ports.iter().take(6).map(|p| port_label(*p)).collect();
-        ev.push(format!("private/local {ip}: {} drop(s) → ports [{}]", a.count, ports.join(", ")));
+        ev.push(format!(
+            "private/local {ip}: {} drop(s) → ports [{}]",
+            a.count,
+            ports.join(", ")
+        ));
     }
     ev.push(format!(
         "top target ports: {}",
-        top_ports(&st.by_port, 8).iter().map(|(p, c)| format!("{} ×{c}", port_label(*p))).collect::<Vec<_>>().join(", ")
+        top_ports(&st.by_port, 8)
+            .iter()
+            .map(|(p, c)| format!("{} ×{c}", port_label(*p)))
+            .collect::<Vec<_>>()
+            .join(", ")
     ));
     f.evidence = ev;
     out.push(f);
@@ -845,8 +1056,18 @@ mod tests {
 
         let mut sysallow = rule(6, "445");
         sysallow.app = "System".into();
-        assert!(allow_rule_exposes(&sysallow, "TCP", 445, &["System".into()]));
-        assert!(!allow_rule_exposes(&sysallow, "TCP", 445, &["chrome.exe".into()]));
+        assert!(allow_rule_exposes(
+            &sysallow,
+            "TCP",
+            445,
+            &["System".into()]
+        ));
+        assert!(!allow_rule_exposes(
+            &sysallow,
+            "TCP",
+            445,
+            &["chrome.exe".into()]
+        ));
 
         let mut anyallow = rule(6, "445");
         anyallow.app = String::new();
@@ -858,12 +1079,27 @@ mod tests {
         package.app = String::new();
         package.remote_addresses = "*".into();
         assert!(!allow_rule_exposes(&package, "TCP", 445, &[]));
-        assert!(!allow_rule_exposes(&package, "UDP", 137, &["svchost.exe".into()]));
+        assert!(!allow_rule_exposes(
+            &package,
+            "UDP",
+            137,
+            &["svchost.exe".into()]
+        ));
 
         let mut svchost = rule(6, "135");
         svchost.app = r"%SystemRoot%\system32\svchost.exe".into();
-        assert!(allow_rule_exposes(&svchost, "TCP", 135, &["svchost.exe".into()]));
-        assert!(!allow_rule_exposes(&svchost, "TCP", 135, &["System".into()]));
+        assert!(allow_rule_exposes(
+            &svchost,
+            "TCP",
+            135,
+            &["svchost.exe".into()]
+        ));
+        assert!(!allow_rule_exposes(
+            &svchost,
+            "TCP",
+            135,
+            &["System".into()]
+        ));
     }
 
     #[test]
@@ -879,7 +1115,8 @@ mod tests {
 2026-12-19 10:00:04 DROP TCP 10.0.0.5 198.51.100.9 50000 443 60 S 1 0 0 - - - SEND 4\r
 2026-12-19 10:00:05 ALLOW TCP 10.0.0.5 10.0.0.1 50001 445 60 S 1 0 0 - - - RECEIVE 4\r
 ";
-        let cutoff = NaiveDateTime::parse_from_str("2026-12-18 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let cutoff =
+            NaiveDateTime::parse_from_str("2026-12-18 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
         let st = parse_fw_log_lines(log.as_bytes(), cutoff);
         assert_eq!(st.drops, 5);
         assert_eq!(st.inbound, 4);
@@ -898,12 +1135,14 @@ mod tests {
         assert_eq!(st.high_risk_ports[&445], 2);
         assert_eq!(st.high_risk_ports[&23], 1);
         // window: only rows at or after the cutoff count
-        let cutoff2 = NaiveDateTime::parse_from_str("2026-12-19 10:00:02", "%Y-%m-%d %H:%M:%S").unwrap();
+        let cutoff2 =
+            NaiveDateTime::parse_from_str("2026-12-19 10:00:02", "%Y-%m-%d %H:%M:%S").unwrap();
         let st2 = parse_fw_log_lines(log.as_bytes(), cutoff2);
         assert_eq!(st2.drops, 3);
         assert_eq!(st2.public_inbound, 1);
         assert_eq!(st2.outbound, 1);
-        let cutoff3 = NaiveDateTime::parse_from_str("2026-12-20 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let cutoff3 =
+            NaiveDateTime::parse_from_str("2026-12-20 00:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
         assert_eq!(parse_fw_log_lines(log.as_bytes(), cutoff3).drops, 0);
     }
 }
