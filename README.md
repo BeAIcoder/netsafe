@@ -162,7 +162,7 @@ NetSafe.exe / netsafe-cli.exe --lang zh|en ... | --version
 - 证书：`CN=NetSafe Self-Signed Code Signing, O=NetSafe`，RSA 3072 / SHA-256 / Code Signing EKU，有效期 3 年，私钥不可导出（NonExportable，只在本机 `Cert:\CurrentUser\My` 中，不进仓库）。
 - 指纹：`F55C1D863D9345141BCC3CD0332F97AC3C7A1535`。
 - 本机信任：已把公钥证书导入 `Cert:\LocalMachine\Root` 与 `Cert:\LocalMachine\TrustedPublisher`。
-- `dist\NetSafe.exe`（signed SHA-256 `40932332ce0bf05388917a0698298bc913a5e9ccbf58b8535695276b2ef241d8`，6,277,072 字节）与 `dist\netsafe-cli.exe`（signed SHA-256 `e14e647d85b1bf370e308d962a625b7df11eb49d64c4e405a83c06d32d3cc851`，6,277,072 字节）已用本机自签证书签名（`Get-AuthenticodeSignature` → `Valid`，含 DigiCert 时间戳），版本 0.6.0；源码未改动，只是附加签名块。
+- `dist\NetSafe.exe`（signed SHA-256 `2483bf5f381b6a413da6fc37b977f0e345e9e7a0845d8110836201e5219feaef`，6,316,496 字节）与 `dist\netsafe-cli.exe`（signed SHA-256 `cea8f6e35c5ca2a190c50a7c112422f36da0361fedb75133db0bb2a59e37aeea`，6,316,496 字节）已用本机自签证书签名（`Get-AuthenticodeSignature` → `Valid`，含 DigiCert 时间戳），版本 0.6.0；源码未改动，只是附加签名块。
 
 **自签名的适用范围**：只在“已把 `NetSafe-codesign.cer` 导入受信任根”的电脑上验证为有效（例如本机、你管理的电脑）。其他人的电脑上仍是“未知发布者”，SmartScreen 也不会因为自签名而放行。
 
