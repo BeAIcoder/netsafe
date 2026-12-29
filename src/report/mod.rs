@@ -204,6 +204,11 @@ mod tests {
                 ui_language: "zh".into(),
                 lookback_days: 14,
                 canceled: false,
+                schema_version: 0,
+                score_version: 0,
+                score: 0,
+                score_confirmed: 0,
+                review_count: 0,
             },
             results: vec![CheckResult {
                 id: "c".into(),

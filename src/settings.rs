@@ -16,6 +16,9 @@ pub struct Settings {
     /// `"zh"`, `"en"` or `None` (follow Windows).
     pub lang: Option<String>,
     pub show_ok: bool,
+    /// Extra roots the AI-agent checks scan (in addition to the built-in defaults: current
+    /// directory, `%USERPROFILE%`, Documents, Desktop, Downloads). Empty = defaults only.
+    pub scan_roots: Vec<String>,
 }
 
 impl Default for Settings {
@@ -26,6 +29,7 @@ impl Default for Settings {
             days: 14,
             lang: None,
             show_ok: false,
+            scan_roots: Vec::new(),
         }
     }
 }
@@ -33,6 +37,17 @@ impl Default for Settings {
 impl Settings {
     pub fn normalized(mut self) -> Settings {
         self.days = self.days.clamp(1, 90);
+        let mut roots: Vec<String> = Vec::new();
+        for r in self.scan_roots.drain(..) {
+            let t = r.trim().to_string();
+            if !t.is_empty()
+                && !roots.iter().any(|x| x.eq_ignore_ascii_case(&t))
+                && roots.len() < 20
+            {
+                roots.push(t);
+            }
+        }
+        self.scan_roots = roots;
         self
     }
 
@@ -81,12 +96,18 @@ mod tests {
             days: 999,
             lang: Some("en".into()),
             show_ok: true,
+            scan_roots: vec![
+                "  D:\\work\\repo  ".into(),
+                "".into(),
+                "d:\\work\\repo".into(),
+            ],
         };
         s.save_to(&file).unwrap();
         let back = Settings::load_from(&file);
         assert!(back.fast && back.deep && back.show_ok);
         assert_eq!(back.days, 90);
         assert_eq!(back.lang.as_deref(), Some("en"));
+        assert_eq!(back.scan_roots, vec!["D:\\work\\repo".to_string()]);
         // a missing or broken file falls back to defaults
         assert_eq!(Settings::load_from(&dir.join("missing.json")).days, 14);
         std::fs::write(&file, "not json").unwrap();

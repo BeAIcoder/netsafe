@@ -1,6 +1,8 @@
 //! Fix engine: dry run -> apply -> verify (every step verifies itself) -> incremental undo journal.
 //! Roll back with `undo`, which replays the journal in reverse.
+pub mod agent_steps;
 pub mod ctx;
+pub mod erp_steps;
 pub mod steps;
 
 use std::io::Write as _;
@@ -212,6 +214,69 @@ fn write_manifest(dir: &Path, report: &FixRunReport) {
     }
 }
 
+/// Writes `journal.sha256` next to the journal once a fix run has finished, so a later `undo`
+/// can tell whether the journal was changed in between.
+fn seal_journal(dir: &Path) {
+    let journal = dir.join("journal.jsonl");
+    if !journal.is_file() {
+        return;
+    }
+    match crate::fim::sha256_file(&journal) {
+        Ok(hex) => {
+            if let Err(e) = std::fs::write(dir.join("journal.sha256"), format!("{hex}\n")) {
+                tracing::warn!(target: crate::logging::ACTION, "cannot write journal.sha256: {e}");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(target: crate::logging::ACTION, "cannot hash undo journal: {e:#}");
+        }
+    }
+}
+
+/// Checks the journal against its seal (`journal.sha256`). A missing seal is accepted for old
+/// runs; a mismatch refuses the rollback.
+pub(crate) fn verify_journal_seal(dir: &Path) -> Result<()> {
+    let seal = dir.join("journal.sha256");
+    if !seal.is_file() {
+        return Ok(());
+    }
+    let expected = std::fs::read_to_string(&seal)
+        .with_context(|| format!("read {}", seal.display()))?
+        .trim()
+        .to_string();
+    if expected.is_empty() {
+        bail!(
+            "{}",
+            tf!(
+                "回滚日志校验失败（journal.sha256 为空），拒绝回滚；请检查目录归属与文件是否被篡改。",
+                "Undo journal seal is empty (journal.sha256); refusing to roll back."
+            )
+        );
+    }
+    let journal = dir.join("journal.jsonl");
+    if !journal.is_file() {
+        bail!(
+            "{}",
+            tf!(
+                "回滚日志校验失败（找不到 journal.jsonl），拒绝回滚。",
+                "Undo journal is missing (journal.jsonl); refusing to roll back."
+            )
+        );
+    }
+    let actual =
+        crate::fim::sha256_file(&journal).with_context(|| format!("hash {}", journal.display()))?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        bail!(
+            "{}",
+            tf!(
+                "回滚日志校验失败（journal.sha256 不匹配），拒绝回滚；请检查目录归属与文件是否被篡改。",
+                "Undo journal seal mismatch (journal.sha256); refusing to roll back."
+            )
+        );
+    }
+    Ok(())
+}
+
 /// Runs the selected fixes. Blocks until done; progress is reported through `progress` and `tx`.
 pub fn run_fix(
     opts: &FixOptions,
@@ -240,7 +305,12 @@ pub fn run_fix(
     }
     tracing::info!(target: ACTION, "{}", tf!("开始{mode} {run_id}：共 {n} 项", "Starting {mode} {run_id}: {n} step(s)", mode = verb, run_id = run_id, n = total));
     if !opts.dry_run {
-        let _ = std::fs::create_dir_all(&undo_dir);
+        if cfg!(test) {
+            let _ = std::fs::create_dir_all(&undo_dir);
+        } else {
+            crate::sys::security::ensure_private_dir(&undo_dir)
+                .with_context(|| format!("create {}", undo_dir.display()))?;
+        }
         let initial = FixRunReport {
             run_id: run_id.clone(),
             mode: mode.to_string(),
@@ -424,6 +494,7 @@ pub fn run_fix(
     };
     if !opts.dry_run {
         write_manifest(&undo_dir, &report);
+        seal_journal(&undo_dir);
     }
     if let Ok(dir) = paths::make_run_dir(&run_id) {
         if let Ok(text) = serde_json::to_string_pretty(&report) {
@@ -491,6 +562,8 @@ pub fn op_name(op: &UndoOp) -> &'static str {
         UndoOp::FwRuleRemove { .. } => "firewall block rule",
         UndoOp::FwProfile { .. } => "firewall profile",
         UndoOp::FileAcl { .. } => "file ACL",
+        UndoOp::FileMove { .. } => "file quarantine",
+        UndoOp::FileRestore { .. } => "file restore",
         UndoOp::Audit { .. } => "audit policy",
         UndoOp::LogSize { .. } => "log size",
         UndoOp::FwLog { .. } => "firewall logging",
@@ -583,6 +656,16 @@ pub fn run_undo(run_id: &str) -> Result<UndoReport> {
             )
         );
     }
+    if !crate::sys::security::dir_is_trusted(&dir) {
+        bail!(
+            "{}",
+            tf!(
+                "回滚目录归属/权限异常（应为 SYSTEM 或 Administrators 独占），拒绝回滚：{}",
+                "Undo directory ownership/ACL is not trusted (must be SYSTEM/Administrators only); refusing to roll back: {}",
+                dir.display()
+            )
+        );
+    }
     if dir.join("undone.txt").is_file() || !dir.join("journal.jsonl").is_file() {
         bail!(
             "{}",
@@ -593,6 +676,17 @@ pub fn run_undo(run_id: &str) -> Result<UndoReport> {
             )
         );
     }
+    if !dir.join("journal.sha256").is_file() {
+        tracing::warn!(
+            target: ACTION,
+            "{}",
+            tf!(
+                "该回滚目录没有 journal.sha256（旧版本或未封存）；继续回滚，但请确认目录来源可信。",
+                "This undo directory has no journal.sha256 (legacy or unsealed run); rolling back, but verify the directory's origin."
+            )
+        );
+    }
+    verify_journal_seal(&dir)?;
     let journal = dir.join("journal.jsonl");
     let text = std::fs::read_to_string(&journal)?;
     let mut ops: Vec<UndoOp> = Vec::new();
@@ -940,6 +1034,33 @@ mod tests {
             let msg = format!("{err:#}");
             assert!(msg.contains("Invalid") || msg.contains("无效"), "{msg}");
         }
+    }
+
+    #[test]
+    fn verify_journal_seal_accepts_missing_and_rejects_tampered() {
+        let dir = std::env::temp_dir().join(format!("netsafe-seal-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // no seal at all: accepted (legacy run)
+        verify_journal_seal(&dir).expect("missing seal accepted");
+        let journal = dir.join("journal.jsonl");
+        std::fs::write(&journal, "{\"op\":\"note\",\"text\":\"a\"}\n").unwrap();
+        // seal written for the current content: accepted
+        let hex = crate::fim::sha256_file(&journal).unwrap();
+        std::fs::write(dir.join("journal.sha256"), format!("{hex}\n")).unwrap();
+        verify_journal_seal(&dir).expect("matching seal accepted");
+        // journal changed after sealing: rejected
+        std::fs::write(&journal, "{\"op\":\"note\",\"text\":\"b\"}\n").unwrap();
+        let err = verify_journal_seal(&dir).expect_err("tampered journal rejected");
+        assert!(format!("{err:#}").contains("journal.sha256"), "{err:#}");
+        // seal present but journal missing: rejected
+        let _ = std::fs::remove_file(&journal);
+        assert!(verify_journal_seal(&dir).is_err());
+        // empty seal: rejected
+        std::fs::write(&journal, "x\n").unwrap();
+        std::fs::write(dir.join("journal.sha256"), "  \n").unwrap();
+        assert!(verify_journal_seal(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

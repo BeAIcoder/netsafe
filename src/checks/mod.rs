@@ -1,8 +1,10 @@
 //! One module per domain. Every module adds its checks to the fixed list in `all()`;
 //! the order of the list is the order the progress bar walks through the domains.
 pub mod accounts;
+pub mod ai_agent;
 pub mod audit;
 pub mod defender;
+pub mod erp;
 pub mod events;
 pub mod fim;
 pub mod firewall;
@@ -35,6 +37,8 @@ pub fn all() -> Vec<CheckDef> {
     audit::register(&mut v);
     system_security::register(&mut v);
     software::register(&mut v);
+    erp::register(&mut v);
+    ai_agent::register(&mut v);
     v
 }
 
@@ -52,7 +56,10 @@ mod tests {
                 "missing_updates",
                 "shares",
                 "masquerade_files",
-                "browser_extensions"
+                "browser_extensions",
+                "agent_autostart_hooks",
+                "agent_skill_audit",
+                "agent_npm_supplychain"
             ]
         );
         assert!(

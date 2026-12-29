@@ -395,7 +395,8 @@ impl App {
         let mut show_ok = self.show_ok;
         let mut search = std::mem::take(&mut self.search);
         let mut goto_fix: Option<String> = None;
-        let score = rep.score();
+        let score = rep.stored_score();
+        let breakdown = rep.score_breakdown();
         let sc = score_color(score);
         card_show(ui, 16, |ui| {
             ui.horizontal(|ui| {
@@ -440,6 +441,18 @@ impl App {
                         .size(11.2)
                         .color(C_MUTED),
                     );
+                    if breakdown.review_count > 0 {
+                        ui.label(
+                            RichText::new(tf!(
+                                "确认项口径：{c} 分 · 需确认 {n} 项（主评分按半分计）",
+                                "Confirmed-only score: {c} · {n} review items (main score counts them at half weight)",
+                                c = breakdown.confirmed_score,
+                                n = breakdown.review_count
+                            ))
+                            .size(11.2)
+                            .color(C_MUTED),
+                        );
+                    }
                     ui.add_space(10.0);
                     let mut clicked: Option<Severity> = None;
                     let tile_w = ((ui.available_width() - 4.0 * 8.0) / 5.0).max(74.0);

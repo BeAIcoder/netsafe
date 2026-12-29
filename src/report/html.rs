@@ -328,7 +328,8 @@ fn domain_counts(
 pub fn render(report: &ScanReport) -> String {
     let zh = crate::i18n::zh();
     let m = &report.meta;
-    let score = report.score();
+    let score = report.stored_score();
+    let breakdown = report.score_breakdown();
     let (gcls, gzh, gen) = grade(score);
     let grade_txt = if zh { gzh } else { gen };
     let n_crit = report.count(Severity::Critical);
@@ -466,6 +467,15 @@ pub fn render(report: &ScanReport) -> String {
             "其中 {n} 项标有“需确认”：它们是启发式信号（扩展权限、无签名、用户可写目录等），需要你确认是否自己安装/使用，按半分计入评分。",
             "{n} items are marked “needs review”: heuristic signals (extension permissions, unsigned binaries, user-writable folders ...) that you should confirm; they count at half weight in the score.",
             n = n_review
+        )));
+        h.push(' ');
+    }
+    if breakdown.review_count > 0 {
+        h.push_str(&esc(&tf!(
+            "确认项口径：{c} 分（{n} 项“需确认”按 0 分计；主评分按半分计）。",
+            "Confirmed-only score: {c} ({n} review items counted at zero; the main score counts them at half weight).",
+            c = breakdown.confirmed_score,
+            n = breakdown.review_count
         )));
         h.push(' ');
     }
@@ -815,6 +825,11 @@ mod tests {
                 ui_language: "zh".into(),
                 lookback_days: 14,
                 canceled: false,
+                schema_version: 0,
+                score_version: 0,
+                score: 0,
+                score_confirmed: 0,
+                review_count: 0,
             },
             results: vec![CheckResult {
                 id: "x".into(),

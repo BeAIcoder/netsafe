@@ -44,6 +44,18 @@ pub enum UndoOp {
         old_sddl: String,
         protected: bool,
     },
+    /// A file moved by a fix (quarantine). Undo moves `to` back to `from` and checks `sha256`.
+    FileMove {
+        from: String,
+        to: String,
+        #[serde(default)]
+        sha256: String,
+    },
+    /// A file replaced by a fix after a backup was written. Undo copies `backup` over `path`.
+    FileRestore {
+        path: String,
+        backup: String,
+    },
     Audit {
         old: Vec<(String, u32)>,
     },
@@ -85,8 +97,13 @@ pub struct FixCtx {
 impl FixCtx {
     pub fn new(dry: bool, undo_dir: &Path) -> Result<FixCtx> {
         if !dry {
-            std::fs::create_dir_all(undo_dir)
-                .with_context(|| format!("create {}", undo_dir.display()))?;
+            if cfg!(test) {
+                std::fs::create_dir_all(undo_dir)
+                    .with_context(|| format!("create {}", undo_dir.display()))?;
+            } else {
+                crate::sys::security::ensure_private_dir(undo_dir)
+                    .with_context(|| format!("create {}", undo_dir.display()))?;
+            }
         }
         let mut ctx = FixCtx {
             dry,
@@ -805,6 +822,115 @@ impl FixCtx {
         self.changed += 1;
         Ok(true)
     }
+
+    /// Moves a file into the quarantine folder inside the undo directory, journaled so undo can
+    /// move it back. Returns the destination path. Never deletes anything; dry-run only plans.
+    pub fn quarantine_file(&mut self, path: &Path) -> Result<PathBuf> {
+        use std::hash::{Hash, Hasher};
+        let sha = crate::fim::sha256_file(path)?;
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".into());
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.to_string_lossy().to_ascii_lowercase().hash(&mut hash);
+        let bucket = format!("{:016x}", hash.finish());
+        let mut dest = self.undo_dir.join("quarantine").join(&bucket).join(&name);
+        let mut n = 1u32;
+        while dest.exists() {
+            dest = self
+                .undo_dir
+                .join("quarantine")
+                .join(&bucket)
+                .join(format!("{n}-{name}"));
+            n += 1;
+        }
+        self.plan(format!(
+            "QUARANTINE {} → {} (sha256 {})",
+            path.display(),
+            dest.display(),
+            sha
+        ));
+        if self.dry {
+            return Ok(dest);
+        }
+        self.record(UndoOp::FileMove {
+            from: path.to_string_lossy().to_string(),
+            to: dest.to_string_lossy().to_string(),
+            sha256: sha,
+        })?;
+        move_file_verified(path, &dest)?;
+        self.changed += 1;
+        Ok(dest)
+    }
+
+    /// Replaces the content of a text file after backing the old bytes up inside the undo
+    /// directory, journaled so undo restores the backup. Returns false when nothing changed.
+    pub fn replace_file_with_backup(&mut self, path: &Path, new_content: &str) -> Result<bool> {
+        use std::hash::{Hash, Hasher};
+        let old = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        if old == new_content.as_bytes() {
+            return Ok(false);
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.to_string_lossy().to_ascii_lowercase().hash(&mut hash);
+        let backup = self
+            .undo_dir
+            .join("backups")
+            .join(format!("{:016x}.bak", hash.finish()));
+        self.plan(format!(
+            "REPLACE {} (backup → {})",
+            path.display(),
+            backup.display()
+        ));
+        if self.dry {
+            return Ok(true);
+        }
+        if let Some(p) = backup.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(&backup, &old).with_context(|| format!("write {}", backup.display()))?;
+        self.record(UndoOp::FileRestore {
+            path: path.to_string_lossy().to_string(),
+            backup: backup.to_string_lossy().to_string(),
+        })?;
+        std::fs::write(path, new_content.as_bytes())
+            .with_context(|| format!("write {}", path.display()))?;
+        let back = std::fs::read(path)?;
+        if back != new_content.as_bytes() {
+            bail!(
+                "read-back of {} does not match after writing",
+                path.display()
+            );
+        }
+        self.changed += 1;
+        Ok(true)
+    }
+}
+
+/// Moves `from` to `to` (creating parents). Falls back to copy + SHA-256 verify + delete when
+/// `rename` fails (for example across volumes).
+fn move_file_verified(from: &Path, to: &Path) -> Result<()> {
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p).with_context(|| format!("create {}", p.display()))?;
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to)
+        .with_context(|| format!("copy {} → {}", from.display(), to.display()))?;
+    let a = crate::fim::sha256_file(from)?;
+    let b = crate::fim::sha256_file(to)?;
+    if a != b {
+        let _ = std::fs::remove_file(to);
+        bail!(
+            "hash mismatch after copying {} → {}",
+            from.display(),
+            to.display()
+        );
+    }
+    std::fs::remove_file(from).with_context(|| format!("remove {}", from.display()))?;
+    Ok(())
 }
 
 /// `State` line of `dism /online /get-featureinfo /featurename:<name> /English`.
@@ -1032,6 +1158,34 @@ pub fn apply_undo_op(op: &UndoOp, undo_dir: &Path, fw: &mut Option<Fw>) -> Resul
             netapi::set_user_flags(name, *old_flags)?;
             Ok(format!("local user {name}: flags back to 0x{old_flags:X}"))
         }
+        UndoOp::FileMove { from, to, sha256 } => {
+            let (f, t) = (Path::new(from), Path::new(to));
+            if !t.exists() {
+                if f.exists() {
+                    return Ok(format!("file already back: {from}"));
+                }
+                bail!("quarantined file not found: {to}");
+            }
+            move_file_verified(t, f)?;
+            if !sha256.is_empty() {
+                let back = crate::fim::sha256_file(f)?;
+                if &back != sha256 {
+                    bail!("restored file hash mismatch: {from}");
+                }
+            }
+            Ok(format!("file moved back: {from}"))
+        }
+        UndoOp::FileRestore { path, backup } => {
+            let (p, b) = (Path::new(path), Path::new(backup));
+            if !b.is_file() {
+                bail!("backup file not found: {backup}");
+            }
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::copy(b, p).with_context(|| format!("restore {path} from {backup}"))?;
+            Ok(format!("file restored from backup: {path}"))
+        }
         UndoOp::Note { text } => Ok(format!("note: {text}")),
     }
 }
@@ -1148,6 +1302,25 @@ mod tests {
         assert!(msg.contains("already absent"), "{msg}");
 
         let _ = std::fs::remove_dir_all(&dry_dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fix_ctx_new_creates_journal_in_temp_dir() {
+        let dir = std::env::temp_dir().join(format!("netsafe-test-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let mut c = FixCtx::new(false, &dir).expect("FixCtx::new");
+            assert!(dir.join("journal.jsonl").is_file());
+            c.plan("test entry".into());
+            assert_eq!(c.lines.len(), 1);
+        }
+        if crate::sys::sysinfo::is_elevated() {
+            // Unit tests use the plain `create_dir_all` branch in `FixCtx::new`; the production
+            // path hardens the directory, so verify that hardening directly here.
+            crate::sys::security::ensure_private_dir(&dir).expect("harden temp dir");
+            assert!(crate::sys::security::dir_is_trusted(&dir));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

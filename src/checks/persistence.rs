@@ -1017,8 +1017,8 @@ fn scheduled_tasks(ctx: &mut Ctx) -> Result<Vec<Finding>> {
                 task_flagged = true;
             } else if !weak.is_empty() && !ms_task {
                 // hidden window / execution-policy bypass around a script host: common in legit
-                // automation too, so Medium with the command line shown in full
-                let mut f = ctx.finding(Severity::Medium, tf!("计划任务用隐藏窗口/绕过执行策略的方式运行脚本：{}", "Scheduled task runs a script with a hidden window / execution-policy bypass: {}", task.path));
+                // automation too, so Medium + Review (half weight) with the command line shown in full
+                let mut f = ctx.review(Severity::Medium, tf!("计划任务用隐藏窗口/绕过执行策略的方式运行脚本：{}", "Scheduled task runs a script with a hidden window / execution-policy bypass: {}", task.path));
                 f.detail = t!("命令行通过 -WindowStyle Hidden、ExecutionPolicy Bypass 等方式在不显示窗口的情况下运行脚本。很多正规软件和自建脚本也这么做；请确认脚本路径和内容是你认识的、且所在目录普通用户不可写。", "The command runs a script without a window using -WindowStyle Hidden or ExecutionPolicy Bypass. Legitimate software and self-made scripts do this too; confirm you know the script path and content and that ordinary users cannot modify its folder.");
                 f.evidence = vec![
                     format!(

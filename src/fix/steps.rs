@@ -1290,6 +1290,39 @@ pub const FIXES: &[FixDef] = &[
         },
         run: spooler_off,
     },
+    FixDef {
+        id: "erp_block_public_web",
+        group: Group::Confirm,
+        title: || {
+            t!(
+                "在公用网络配置文件中阻止业务系统 Web 端口入站",
+                "Block inbound ERP web ports on the Public firewall profile"
+            )
+        },
+        run: crate::fix::erp_steps::erp_block_public_web,
+    },
+    FixDef {
+        id: "agent_quarantine_iocs",
+        group: Group::Confirm,
+        title: || {
+            t!(
+                "隔离已确认的 AI Agent 木马 IoC 文件（可回滚，不删除）",
+                "Quarantine confirmed AI-agent malware IoC files (reversible, no deletion)"
+            )
+        },
+        run: crate::fix::agent_steps::agent_quarantine_iocs,
+    },
+    FixDef {
+        id: "agent_strip_autostart_hooks",
+        group: Group::Confirm,
+        title: || {
+            t!(
+                "禁用仓库中可疑的 Agent 自动执行钩子（先备份，可回滚）",
+                "Strip suspicious repo-level agent autostart hooks (backed up, reversible)"
+            )
+        },
+        run: crate::fix::agent_steps::agent_strip_autostart_hooks,
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static FixDef> {
@@ -1304,8 +1337,8 @@ mod tests {
     fn two_one_way_steps_are_flagged() {
         let one_way: Vec<&str> = FIXES.iter().filter(|f| f.one_way()).map(|f| f.id).collect();
         assert_eq!(one_way, vec!["defender_update", "updates_install"]);
-        assert_eq!(FIXES.len(), 36);
-        assert_eq!(FIXES.iter().filter(|f| f.reversible()).count(), 34);
+        assert_eq!(FIXES.len(), 39);
+        assert_eq!(FIXES.iter().filter(|f| f.reversible()).count(), 37);
         // both one-way steps stay in the recommended group
         for id in one_way {
             assert_eq!(find(id).unwrap().group, Group::Recommended);

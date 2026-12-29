@@ -133,6 +133,7 @@ impl App {
             days: self.days.clamp(1, 90),
             lang,
             show_ok: self.show_ok,
+            scan_roots: self.saved_settings.scan_roots.clone(),
         }
     }
 
@@ -169,7 +170,7 @@ impl App {
             let (when, score, issues, canceled) = match &parsed {
                 Some(r) => (
                     r.meta.started.clone(),
-                    Some(r.score()),
+                    Some(r.stored_score()),
                     Some(r.issue_count()),
                     r.meta.canceled,
                 ),

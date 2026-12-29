@@ -5,18 +5,20 @@
 //! from the effective DACL of the object: an allow ACE for a broad group or a specific user with
 //! write rights, unless an earlier deny ACE for the same trustee takes it away.
 use std::collections::HashMap;
+use std::path::Path;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
     ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
     GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
     GetSecurityDescriptorDacl, LookupAccountSidW, ACL, DACL_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SID_NAME_USE,
 };
 
 use super::win_error;
@@ -49,7 +51,10 @@ const WRITE_BITS: u32 = FILE_WRITE_DATA
     | WRITE_OWNER;
 
 const WELL_KNOWN_ADMINS: &str = "S-1-5-32-544";
+const LOCAL_SYSTEM: &str = "S-1-5-18";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+/// Protected DACL for NetSafe's private data directories: SYSTEM and Administrators only.
+const PRIVATE_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ace {
@@ -462,6 +467,168 @@ pub fn apply_sddl(path: &str, dacl_sddl: &str, protect: bool) -> Result<()> {
     }
 }
 
+/// Owner SID of a file system object as SID text (e.g. `S-1-5-18`).
+fn owner_sid(path: &str) -> Result<String> {
+    let p = wide(path);
+    let mut owner = PSID(std::ptr::null_mut());
+    let mut sd = PSECURITY_DESCRIPTOR(std::ptr::null_mut());
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(p.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            &mut sd,
+        )
+        .0
+    };
+    if rc != 0 {
+        return Err(anyhow!(
+            "GetNamedSecurityInfo (owner) {path}: {}",
+            win_error(rc).message()
+        ));
+    }
+    let mut s = PWSTR::null();
+    let text = unsafe {
+        if ConvertSidToStringSidW(owner, &mut s).is_ok() && !s.is_null() {
+            let t = s.to_string().unwrap_or_default();
+            LocalFree(Some(HLOCAL(s.0 as *mut _)));
+            t
+        } else {
+            String::new()
+        }
+    };
+    free_sd(sd);
+    if text.is_empty() {
+        return Err(anyhow!("cannot read owner SID of {path}"));
+    }
+    Ok(text)
+}
+
+fn owner_is_trusted(sid: &str) -> bool {
+    sid.eq_ignore_ascii_case(LOCAL_SYSTEM) || sid.eq_ignore_ascii_case(WELL_KNOWN_ADMINS)
+}
+
+/// Makes the current process the owner of `path` as BUILTIN\Administrators.
+fn take_ownership_as_admins(path: &str) -> Result<()> {
+    let w = wide(WELL_KNOWN_ADMINS);
+    let mut psid = PSID(std::ptr::null_mut());
+    unsafe {
+        ConvertStringSidToSidW(PCWSTR(w.as_ptr()), &mut psid)
+            .map_err(|e| anyhow!("ConvertStringSidToSidW: {}", e.message()))?;
+    }
+    let p = wide(path);
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            PCWSTR(p.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(psid),
+            None,
+            None,
+            None,
+        )
+        .0
+    };
+    unsafe {
+        LocalFree(Some(HLOCAL(psid.0)));
+    }
+    if rc != 0 {
+        return Err(anyhow!(
+            "SetNamedSecurityInfo (owner) {path}: {}",
+            win_error(rc).message()
+        ));
+    }
+    Ok(())
+}
+
+/// Creates `path` (if needed) and locks it down to SYSTEM + Administrators only.
+///
+/// Refuses to continue when the directory is owned by anyone else and this process is not
+/// elevated (or taking ownership fails): sensitive NetSafe data (undo journals, FIM baseline,
+/// quarantine) must never live in a directory a standard user can pre-create or write to.
+pub fn ensure_private_dir(path: &Path) -> Result<()> {
+    std::fs::create_dir_all(path).with_context(|| format!("create {}", path.display()))?;
+    let s = path.to_string_lossy().to_string();
+    let mut owner = owner_sid(&s)?;
+    if !owner_is_trusted(&owner) {
+        if !crate::sys::sysinfo::is_elevated() {
+            return Err(anyhow!(
+                "{} is owned by {} (not SYSTEM/Administrators) and this process is not elevated; refusing to use it",
+                path.display(),
+                owner
+            ));
+        }
+        take_ownership_as_admins(&s).map_err(|e| {
+            anyhow!(
+                "cannot take ownership of {} (owner {}): {e:#}",
+                path.display(),
+                owner
+            )
+        })?;
+        owner = owner_sid(&s)?;
+        if !owner_is_trusted(&owner) {
+            return Err(anyhow!(
+                "{} is still owned by {} after taking ownership; refusing to use it",
+                path.display(),
+                owner
+            ));
+        }
+    }
+    apply_sddl(&s, PRIVATE_DIR_SDDL, true)?;
+    let sd = file_sddl(&s)?;
+    let d = parse(&sd);
+    if d.null {
+        return Err(anyhow!(
+            "{} has a NULL DACL after hardening",
+            path.display()
+        ));
+    }
+    for ace in &d.aces {
+        let trustee = expand(&ace.trustee);
+        if !owner_is_trusted(&trustee) {
+            return Err(anyhow!(
+                "{} DACL still grants access to {} ({}): {sd}",
+                path.display(),
+                ace.trustee,
+                trustee
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// True when `path` is an existing directory owned by SYSTEM/Administrators whose DACL gives no
+/// write access to non-administrators (a NULL DACL counts as untrusted).
+pub fn dir_is_trusted(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    let s = path.to_string_lossy().to_string();
+    match owner_sid(&s) {
+        Ok(o) if owner_is_trusted(&o) => {}
+        _ => return false,
+    }
+    let dacl = match file_dacl(&s) {
+        Ok(d) => d,
+        Err(_) => return false,
+    };
+    if dacl.null {
+        return false;
+    }
+    let admin_sids: Vec<String> = crate::sys::netapi::local_group_members("Administrators")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.sid)
+        .collect();
+    let mut cache = HashMap::new();
+    let acc = evaluate(&dacl, &admin_sids, &mut cache);
+    !acc.null_dacl && acc.write.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +692,69 @@ mod tests {
             acc.read,
             dacl.sddl
         );
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("netsafe-sec-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn dir_is_trusted_rejects_writable_dir() {
+        let dir = temp_dir("untrusted");
+        let s = dir.to_string_lossy().to_string();
+        if dir_is_trusted(&dir) {
+            // The temp dir happened to inherit a tight ACL: make it world-writable explicitly.
+            apply_sddl(&s, "D:(A;OICI;FA;;;WD)", false).unwrap();
+        }
+        assert!(
+            !dir_is_trusted(&dir),
+            "writable dir must be untrusted: {}",
+            file_sddl(&s).unwrap_or_default()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_private_dir_sets_private_dacl() {
+        if !crate::sys::sysinfo::is_elevated() {
+            return;
+        }
+        let dir = temp_dir("private");
+        ensure_private_dir(&dir).expect("ensure_private_dir");
+        assert!(dir_is_trusted(&dir));
+        let sd = file_sddl(&dir.to_string_lossy()).expect("sddl");
+        assert!(sd.contains("D:P"), "{sd}");
+        let d = parse(&sd);
+        assert!(!d.null);
+        assert!(!d.aces.is_empty());
+        for ace in &d.aces {
+            let t = expand(&ace.trustee);
+            assert!(
+                t == LOCAL_SYSTEM || t == WELL_KNOWN_ADMINS,
+                "unexpected trustee {} in {sd}",
+                ace.trustee
+            );
+        }
+        ensure_private_dir(&dir).expect("ensure_private_dir again");
+        assert!(dir_is_trusted(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_private_dir_hardens_world_writable_dir() {
+        if !crate::sys::sysinfo::is_elevated() {
+            return;
+        }
+        let dir = temp_dir("world");
+        let s = dir.to_string_lossy().to_string();
+        take_ownership_as_admins(&s).expect("set admin owner");
+        apply_sddl(&s, "D:(A;OICI;FA;;;WD)", true).expect("world-writable ACL");
+        assert!(!dir_is_trusted(&dir));
+        ensure_private_dir(&dir).expect("ensure_private_dir");
+        assert!(dir_is_trusted(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

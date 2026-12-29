@@ -276,6 +276,14 @@ pub fn baseline_path() -> PathBuf {
 
 pub fn load_baseline() -> Option<Baseline> {
     let p = baseline_path();
+    let dir = p.parent().unwrap_or_else(|| Path::new("."));
+    if !cfg!(test) && !crate::sys::security::dir_is_trusted(dir) {
+        tracing::warn!(
+            "fim baseline directory {} is not trusted (owner/ACL); refusing to load the baseline",
+            dir.display()
+        );
+        return None;
+    }
     let text = std::fs::read_to_string(&p).ok()?;
     // Tolerate a UTF-8 BOM (editors / PowerShell 5.1 may add one when the file was hand-edited).
     let text = text.trim_start_matches('\u{feff}');
@@ -297,7 +305,11 @@ pub fn create_baseline() -> Result<(usize, PathBuf)> {
     };
     let path = baseline_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        if cfg!(test) {
+            std::fs::create_dir_all(dir)?;
+        } else {
+            crate::sys::security::ensure_private_dir(dir)?;
+        }
     }
     std::fs::write(&path, serde_json::to_string_pretty(&b)?)?;
     Ok((b.files.len(), path))
@@ -406,8 +418,13 @@ mod tests {
         assert!(diff(&cur, &cur).is_empty());
     }
 
+    /// Tests that relocate the baseline directory through `NETSAFE_FIM_DIR` share the process
+    /// environment, so they must not run concurrently.
+    static FIM_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn baseline_round_trip_uses_env_dir() {
+        let _guard = FIM_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("netsafe-fim-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("NETSAFE_FIM_DIR", &dir);
@@ -419,6 +436,24 @@ mod tests {
         assert_eq!(b.files.len(), n);
         let cur = collect();
         assert!(diff(&b.files, &cur).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::remove_var("NETSAFE_FIM_DIR");
+    }
+
+    #[test]
+    fn create_baseline_file_exists_and_loads() {
+        let _guard = FIM_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir =
+            std::env::temp_dir().join(format!("netsafe-fim-roundtrip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("NETSAFE_FIM_DIR", &dir);
+        let (_n, path) = create_baseline().unwrap();
+        assert!(
+            path.is_file(),
+            "baseline file must exist: {}",
+            path.display()
+        );
+        assert!(load_baseline().is_some());
         let _ = std::fs::remove_dir_all(&dir);
         std::env::remove_var("NETSAFE_FIM_DIR");
     }

@@ -19,10 +19,12 @@ pub enum Domain {
     Audit,
     SystemSecurity,
     Software,
+    Erp,
+    AiAgent,
 }
 
 impl Domain {
-    pub const ALL: [Domain; 13] = [
+    pub const ALL: [Domain; 15] = [
         Domain::Defender,
         Domain::Patches,
         Domain::Firewall,
@@ -36,6 +38,8 @@ impl Domain {
         Domain::Audit,
         Domain::SystemSecurity,
         Domain::Software,
+        Domain::Erp,
+        Domain::AiAgent,
     ];
 
     pub fn id(self) -> &'static str {
@@ -53,6 +57,8 @@ impl Domain {
             Domain::Audit => "audit",
             Domain::SystemSecurity => "system",
             Domain::Software => "software",
+            Domain::Erp => "erp",
+            Domain::AiAgent => "ai_agent",
         }
     }
 
@@ -71,6 +77,11 @@ impl Domain {
             Domain::Audit => t!("审计与日志", "Auditing & logs"),
             Domain::SystemSecurity => t!("系统安全特性", "System security features"),
             Domain::Software => t!("应用软件与浏览器", "Software & browsers"),
+            Domain::Erp => t!(
+                "业务系统（用友 / 金蝶）",
+                "Business apps (Yonyou / Kingdee)"
+            ),
+            Domain::AiAgent => t!("AI 编程 Agent 安全", "AI coding agent security"),
         }
     }
 }
@@ -242,6 +253,39 @@ pub struct Meta {
     /// True when the scan was stopped by the user before every check ran (partial report).
     #[serde(default)]
     pub canceled: bool,
+    /// `report.json` structure version; 0 / absent in v0.6.0 reports.
+    #[serde(default)]
+    pub schema_version: u32,
+    /// Scoring formula version the stored `score` was computed with; 0 / absent in old reports.
+    #[serde(default)]
+    pub score_version: u32,
+    /// Total score frozen when the report was generated (see `ScanReport::score`).
+    #[serde(default)]
+    pub score: i32,
+    /// Total score when only Confirmed-tier findings count (Review counted as zero).
+    #[serde(default)]
+    pub score_confirmed: i32,
+    /// Number of Review-tier findings with severity above Info.
+    #[serde(default)]
+    pub review_count: u32,
+}
+
+/// Current `report.json` structure version (bumped when fields change meaning).
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+/// Current scoring formula version. Reports whose `meta.score_version` differs must be labelled
+/// as recomputed rather than silently compared with newer ones.
+pub const CURRENT_SCORE_VERSION: u32 = 1;
+
+/// The two score views shown side by side: the main score (Review findings count at half weight)
+/// and the confirmed-only score (Review findings count as zero), plus the share that Review
+/// findings take. The score is a todo-ordering signal, not a risk measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoreBreakdown {
+    pub score: i32,
+    pub confirmed_score: i32,
+    /// Points the Review-tier findings subtract in total (after the half-weight rounding).
+    pub review_points: i32,
+    pub review_count: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -261,16 +305,22 @@ impl ScanReport {
 
     /// Score from 0 to 100. Every domain starts at 100 and loses the points of each finding in it
     /// (critical 25, high 12, medium 5, low 1; a review-tier finding counts half), floored at 0.
-    /// The total blends the mean of the thirteen domains (40%) with the weakest domain (60%): a
+    /// The total blends the mean of the fifteen domains (40%) with the weakest domain (60%): a
     /// weak spot in one domain matters, while overall spread still counts. The score is floored at
     /// 0 and reaches 0 when every domain is emptied, so the full 0–100 range is reachable.
     pub fn score(&self) -> i32 {
+        self.score_impl(true)
+    }
+
+    fn score_impl(&self, include_review: bool) -> i32 {
         let mut total = 0i32;
         let mut worst = 100i32;
         for d in Domain::ALL {
             let mut pen = 0i32;
             for f in self.findings().filter(|f| f.domain == d) {
-                pen += f.points();
+                if include_review || f.tier == Tier::Confirmed {
+                    pen += f.points();
+                }
             }
             let ds = (100 - pen).max(0);
             total += ds;
@@ -278,6 +328,45 @@ impl ScanReport {
         }
         let mean = total as f32 / Domain::ALL.len() as f32;
         (0.4 * mean + 0.6 * worst as f32).round().clamp(0.0, 100.0) as i32
+    }
+
+    /// The main score, the confirmed-only score and the Review share.
+    pub fn score_breakdown(&self) -> ScoreBreakdown {
+        let mut review_points = 0i32;
+        let mut review_count = 0u32;
+        for f in self.findings() {
+            if f.tier == Tier::Review && f.severity.is_issue() {
+                review_points += f.points();
+                review_count += 1;
+            }
+        }
+        ScoreBreakdown {
+            score: self.score(),
+            confirmed_score: self.score_impl(false),
+            review_points,
+            review_count,
+        }
+    }
+
+    /// Score to display for this report: the frozen `meta.score` when the report was written with
+    /// the current scoring version, otherwise a live recomputation (old reports are labelled).
+    pub fn stored_score(&self) -> i32 {
+        if self.meta.score_version == CURRENT_SCORE_VERSION {
+            self.meta.score
+        } else {
+            self.score()
+        }
+    }
+
+    /// Freezes the current score view and version markers into `meta`. Call once when the report
+    /// is complete, before it is written/sent anywhere.
+    pub fn finalize(&mut self) {
+        let b = self.score_breakdown();
+        self.meta.schema_version = CURRENT_SCHEMA_VERSION;
+        self.meta.score_version = CURRENT_SCORE_VERSION;
+        self.meta.score = b.score;
+        self.meta.score_confirmed = b.confirmed_score;
+        self.meta.review_count = b.review_count;
     }
 
     pub fn issue_count(&self) -> usize {
@@ -345,6 +434,11 @@ mod tests {
                 ui_language: String::new(),
                 lookback_days: 14,
                 canceled: false,
+                schema_version: 0,
+                score_version: 0,
+                score: 0,
+                score_confirmed: 0,
+                review_count: 0,
             },
             results,
         }
@@ -432,5 +526,49 @@ mod tests {
         assert!(Severity::Info < Severity::Ok);
         assert!(!Severity::Ok.is_issue());
         assert!(Severity::Info.is_issue());
+    }
+
+    #[test]
+    fn breakdown_and_finalize_freeze_the_score() {
+        // four Review Highs in Firewall: 76 there -> main score 85; confirmed-only is a clean 100
+        let mut r = pile(Domain::Firewall, Severity::High, 4, Tier::Review);
+        let b = r.score_breakdown();
+        assert_eq!(b.review_count, 4);
+        assert_eq!(b.review_points, 24);
+        assert_eq!(b.score, 85);
+        assert_eq!(b.confirmed_score, 100);
+        assert_eq!(b.score, r.score());
+        // an unfinalised / old report recomputes
+        assert_eq!(r.stored_score(), r.score());
+        r.finalize();
+        assert_eq!(r.meta.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(r.meta.score_version, CURRENT_SCORE_VERSION);
+        assert_eq!(r.meta.score, r.score());
+        assert_eq!(r.meta.score_confirmed, b.confirmed_score);
+        assert_eq!(r.meta.review_count, 4);
+        assert_eq!(r.stored_score(), r.meta.score);
+        // stale score_version: display recomputes instead of trusting a wrong frozen value
+        r.meta.score_version = 0;
+        r.meta.score = 1;
+        assert_eq!(r.stored_score(), r.score());
+    }
+
+    #[test]
+    fn old_report_json_without_new_meta_fields_still_loads() {
+        let r = pile(Domain::Firewall, Severity::High, 1, Tier::Confirmed);
+        let mut v = serde_json::to_value(&r).unwrap();
+        for k in [
+            "schema_version",
+            "score_version",
+            "score",
+            "score_confirmed",
+            "review_count",
+        ] {
+            v["meta"].as_object_mut().unwrap().remove(k);
+        }
+        let back: ScanReport = serde_json::from_value(v).unwrap();
+        assert_eq!(back.meta.schema_version, 0);
+        assert_eq!(back.meta.score_version, 0);
+        assert_eq!(back.stored_score(), back.score());
     }
 }

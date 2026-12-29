@@ -87,14 +87,14 @@ pub fn register(v: &mut Vec<CheckDef>) {
 }
 
 #[derive(Clone, Debug)]
-struct App {
-    name: String,
-    version: String,
-    publisher: String,
-    location: String,
+pub(crate) struct App {
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) publisher: String,
+    pub(crate) location: String,
 }
 
-fn installed_apps() -> Vec<App> {
+pub(crate) fn installed_apps() -> Vec<App> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut roots: Vec<(Root, String)> = vec![

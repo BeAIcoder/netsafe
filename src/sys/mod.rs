@@ -5,6 +5,7 @@ pub mod cmds;
 pub mod com;
 pub mod evtlog;
 pub mod fw;
+pub mod iis;
 pub mod netapi;
 pub mod ports;
 pub mod process;

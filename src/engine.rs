@@ -295,6 +295,11 @@ fn meta(opts: &ScanOptions, started: &Instant, finished: bool, run_id: &str) -> 
         },
         lookback_days: opts.lookback_days,
         canceled: false,
+        schema_version: 0,
+        score_version: 0,
+        score: 0,
+        score_confirmed: 0,
+        review_count: 0,
     }
 }
 
@@ -456,7 +461,8 @@ pub fn run_scan(
             }
         }
     }
-    let report = ScanReport { meta: m, results };
+    let mut report = ScanReport { meta: m, results };
+    report.finalize();
     {
         let mut p = progress.lock().unwrap_or_else(|e| e.into_inner());
         p.phase = Phase::ScanDone;
